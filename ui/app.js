@@ -155,7 +155,12 @@ function showIndex(result, source, keep = false) {
   set('lesson', source.demo ? demos[source.demo].hint : source.live ?
     '预览 #' + num(source.offset + 1) + ' – #' + num(source.offset + meta.count) : '如何读懂这张内存地图？');
   $('source').title = source.demo ? '切换示例或打开记录' : meta.name;
-  let message = '';
+  if (source.sample) {
+    set('sourceTag','监视样本 · 1/'+source.sample);
+    set('lesson','已保留 '+num(meta.count)+' 个样本');
+  }
+  let message = source.sample ? '监视快照仅含最近接收的样本。'+(source.sample>1?'约每 '+source.sample+' 次选 1 次。':'')+
+    '会话中共跳过 '+num(source.loss)+' 批。' : '';
   if (!source.demo && !source.live && !source.report) {
     if (meta.status === 0) message = '这份记录没有结束标记，当前显示可读取的完整事件。';
     if (meta.status === 2) message = '已记录 ' + num(meta.count) + ' 次访问，达到设定上限。目标程序可以继续运行。';
@@ -360,7 +365,7 @@ function syncTools() {
 }
 function syncInputs() {
   const locked = streaming(), off = locked || !S.index?.n;
-  for (const id of ['capture','source','open']) $(id).disabled = S.live;
+  for (const id of ['capture','monitor','source','open']) $(id).disabled = S.live;
   for (const id of ['play','loop','position','rate','fit','search','follow','region','scale','trail','pair'])
     $(id).disabled = off;
   for (const button of document.querySelectorAll('#ops button, #styles button, #filters, #clearFilter'))

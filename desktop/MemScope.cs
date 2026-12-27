@@ -25,6 +25,11 @@ namespace MemScope
         long sourceLength;
         readonly byte[] copyBuffer = new byte[256 * 1024];
         Capture active;
+        MonitorSession monitor;
+        Rectangle normalBounds;
+        Size normalMinimum;
+        FormWindowState normalState;
+        bool docked;
         bool ready;
         CoreWebView2 Web { get { return browser.CoreWebView2; } }
 
@@ -57,6 +62,7 @@ namespace MemScope
                 timer.Stop();
                 if (source != null) source.Dispose();
                 if (active != null) active.Dispose();
+                if (monitor != null) monitor.Dispose();
                 active = null;
                 browser.Dispose();
             };
@@ -204,6 +210,19 @@ namespace MemScope
                 var m = json.Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);
                 if (m == null || !m.ContainsKey("action")) return;
                 string action = m["action"] as string;
+                if (monitor != null)
+                {
+                    if (action == "dockMonitor" && (string)m["key"] == monitor.Key) {
+                        DockMonitor(!docked);
+                        Post(new { type="monitorDock", docked=docked });
+                        return;
+                    }
+                    if (action == "endMonitor" && (string)m["key"] == monitor.Key) {
+                        monitor.Stop();
+                        PollMonitor();
+                    }
+                    return;
+                }
                 if (!ready && action != "ready") return;
                 switch (action)
                 {
@@ -235,6 +254,13 @@ namespace MemScope
                         break;
                     case "example":
                         if (active == null) SelectTarget(Path.Combine(LocalFiles.Root,"examples","matrix.exe"),false);
+                        break;
+                    case "monitor":
+                        if (active != null || source != null || targetKey == null || targetKey != (string)m["target"])
+                            throw new InvalidOperationException("请先结束当前采集并重新选择程序。");
+                        monitor = new MonitorSession(Web,target,(string)m["args"],(bool)m["console"],(int)m["rate"]);
+                        timer.Interval = 12;
+                        timer.Start();
                         break;
                     case "start":
                         if (active != null) throw new InvalidOperationException("已有采集任务在运行。");
@@ -283,8 +309,49 @@ namespace MemScope
             catch (Exception ex) { Error(ex.Message); }
         }
 
+        void DockMonitor(bool on)
+        {
+            if (docked == on) return;
+            if (on) {
+                var area = Screen.FromControl(this).WorkingArea;
+                double scale;
+                using (var g = CreateGraphics()) scale = g.DpiX / 96.0;
+                normalState = WindowState;
+                normalBounds = normalState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                normalMinimum = MinimumSize;
+                int width = Math.Min(area.Width, (int)(732 * scale));
+                WindowState = FormWindowState.Normal;
+                MinimumSize = new Size(width, Math.Min(area.Height, (int)(625 * scale)));
+                Bounds = new Rectangle(area.Right-width, area.Top, width, area.Height);
+                TopMost = true;
+            } else {
+                TopMost = false;
+                WindowState = FormWindowState.Normal;
+                MinimumSize = normalMinimum;
+                Bounds = normalBounds;
+                WindowState = normalState;
+            }
+            docked = on;
+        }
+        void PollMonitor()
+        {
+            string message;
+            try {
+                monitor.Poll();
+                if (!monitor.Ended) return;
+                message = monitor.Warning;
+            } catch (Exception ex) { message = ex.Message; }
+            timer.Stop();
+            timer.Interval = 220;
+            string key = monitor.Key;
+            monitor.Dispose();
+            monitor = null;
+            DockMonitor(false);
+            Post(new { type="monitorEnd", key=key, warning=message });
+        }
         void Poll(object sender, EventArgs e)
         {
+            if (monitor != null) { PollMonitor(); return; }
             if (active == null) return;
             bool completed = false;
             try

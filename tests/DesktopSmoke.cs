@@ -24,7 +24,8 @@ namespace MemScope
             Directory.CreateDirectory(SmokeRoot);
             File.WriteAllText(SmokeLog, "Starting desktop test\n", Encoding.UTF8);
             ShowInTaskbar = false;
-            Opacity = 0;
+            Opacity = MonitorDir == null ? 0 : 1;
+            if (MonitorDir != null) watchdog.Interval = 210000;
             if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("MEMSCOPE_LARGE")))
                 watchdog.Interval = 240000;
             watchdog.Tick += delegate { FinishSmoke(new TimeoutException("Desktop smoke timeout")); };
@@ -61,6 +62,11 @@ namespace MemScope
             try
             {
                 await WaitFor("S.frame && S.index.n===32768 && !S.busy && !pending");
+                if (MonitorDir != null) {
+                    await RunMonitor();
+                    FinishSmoke(null);
+                    return;
+                }
                 Log("Sample: " + await Web.ExecuteScriptAsync("paint.backend+' '+S.frame.pos"));
                 await Snapshot("intro");
                 await Web.ExecuteScriptAsync("$('capture').click(); $('tryExample').click()");
@@ -154,9 +160,94 @@ namespace MemScope
                     if (Path.GetDirectoryName(record) == SmokeRoot && new FileInfo(record).Length == 240000128)
                         File.Delete(record);
                 }
+                await MonitorControls();
                 FinishSmoke(null);
             }
             catch (Exception ex) { FinishSmoke(ex); }
+        }
+
+        static readonly string MonitorDir = Environment.GetEnvironmentVariable("MEMSCOPE_MONITOR_CWD");
+
+        async Task MonitorControls()
+        {
+            await Web.ExecuteScriptAsync("$('monitor').click()");
+            SelectTarget(Path.GetFullPath(Path.Combine(LocalFiles.Root,"..","x86","probe.exe")),false);
+            await WaitFor("target?.bits===32 && !$('run').disabled && !$('monitorSettings').hidden");
+            await Web.ExecuteScriptAsync("$('args').value='s 80'; $('sampling').value='8';$('run').click()");
+            await WaitFor("Monitor.current?.data.count>512 && Monitor.current.data.pages.length");
+            await Web.ExecuteScriptAsync("$('moDock').click()");
+            await WaitFor("$('moDock').getAttribute('aria-pressed')==='true'");
+            if (!docked || !TopMost) throw new Exception("Docking failed");
+            await Task.Delay(200);
+            await Snapshot("monitor-docked");
+            await Web.ExecuteScriptAsync("$('moDock').click()");
+            await WaitFor("$('moDock').getAttribute('aria-pressed')==='false'");
+            if (docked || TopMost) throw new Exception("Window not restored");
+            await Web.ExecuteScriptAsync("$('moPause').click();globalThis.atFreeze=Monitor.current.data.count; $('moMore').click();$('moWrite').click()");
+            await Task.Delay(400);
+            await WaitFor("Monitor.current.paused && Monitor.current.data.count===atFreeze && Monitor.current.data.focus!=null && Monitor.current.data.op===2");
+            await Web.ExecuteScriptAsync("$('moFit').click(); $('moPause').click()");
+            await WaitFor("Monitor.current.data.count>atFreeze && !Monitor.current.paused");
+            await Web.ExecuteScriptAsync("$('moFinish').click()");
+            await WaitFor("Monitor.current.ended && !$('moReplay').disabled");
+            await Web.ExecuteScriptAsync("$('moReplay').click()");
+            await WaitFor("!Monitor.current && !S.live && !S.busy && !pending && S.source.sample===8 && S.frame.pos>0 && S.index.meta.bits===32");
+            Log("Real-time buffer, freeze/resume, zoom/filter, stop and replay: OK");
+        }
+
+        async Task RunMonitor()
+        {
+            int rate = int.Parse(Environment.GetEnvironmentVariable("MEMSCOPE_MONITOR_RATE"));
+            if (rate != 1 && rate != 8 && rate != 64) throw new ArgumentException("rate");
+            await WaitFor("target && dialog.open && !$('run').disabled");
+            await Web.ExecuteScriptAsync("$('useMonitor').click(); $('sampling').value='"+rate+"'; $('run').click()");
+            await WaitFor("Monitor.current || !$('problem')?.hidden && $('problem')?.innerText");
+            if (monitor == null) throw new InvalidOperationException(await Web.ExecuteScriptAsync("document.body.innerText"));
+            var wait = Stopwatch.StartNew();
+            while (monitor != null && monitor.Pid == 0 && wait.ElapsedMilliseconds < 60000) await Task.Delay(40);
+            if (monitor == null || monitor.Pid == 0) throw new InvalidDataException("Missing stream header");
+            File.WriteAllText(Path.Combine(MonitorDir,"pid.txt"),monitor.Pid.ToString());
+            string output = Path.Combine(MonitorDir,"stdout.log");
+            string stats = Path.Combine(MonitorDir,"map.jsonl");
+            bool measuring = false, saved = false;
+            bool fixtureRequested = Environment.GetEnvironmentVariable("MEMSCOPE_MONITOR_FIXTURE") == "1";
+            BinaryWriter fixture = null;
+            var watch = Stopwatch.StartNew();
+            await Web.ExecuteScriptAsync("globalThis.errs=[]; window.addEventListener('error',e=>errs.push(e.message));");
+            while (monitor != null)
+            {
+                if (!measuring && File.Exists(output)) {
+                    try { measuring = File.ReadAllText(output).Contains("heartbeat: frame=181,"); } catch (IOException) {}
+                    if (measuring) watch.Restart();
+                }
+                string data = await Web.ExecuteScriptAsync(@"(()=>{
+                  const s=Monitor.current,d=s.data;
+                  return {at:performance.now(),frames:s.frames,active:d.framesWithData,render:Monitor.backend,
+                    count:d.count,read:d.reads,write:d.writes,total:d.total,sent:d.sent,pages:d.pages.length,
+                    loss:d.skipped+d.producerSkipped,invalid:d.invalid,fps:s.fps,errors:errs,missed:d.missed};
+                })()");
+                if (measuring && fixture == null && !File.ReadAllText(output).Contains("render loop exited at frame"))
+                    File.AppendAllText(stats,data+Environment.NewLine);
+                if (measuring && !saved && watch.ElapsedMilliseconds>9800) {
+                    using (var file = File.Create(Path.Combine(MonitorDir,"live.png")))
+                        await Web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+                    saved=true;
+                }
+                if (monitor != null && fixtureRequested && fixture == null && measuring && watch.ElapsedMilliseconds>15200) {
+                    monitor.BeginFixture();
+                    fixture=monitor.Fixture;
+                }
+                await Task.Delay(240);
+            }
+            if (fixture != null) using (fixture)
+                using (var file=File.Create(Path.Combine(MonitorDir,"preview.bin")))
+                    ((MemoryStream)fixture.BaseStream).WriteTo(file);
+            await WaitFor("Monitor.current.ended && Monitor.current.data.count>0");
+            Log(await Web.ExecuteScriptAsync("[$('moAlert').innerText,Monitor.current.frames,Monitor.current.data.count,errs]"));
+            await Web.ExecuteScriptAsync("$('moReplay').click()");
+            await WaitFor("!S.busy && S.source.sample && S.index.n>0 && !pending");
+            Log(await Web.ExecuteScriptAsync("S.index.meta"));
+            await Task.Delay(750);
         }
     }
 }

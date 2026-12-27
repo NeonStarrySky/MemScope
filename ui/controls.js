@@ -426,6 +426,7 @@ track.onpointerup = track.onpointercancel = e => {
 };
 document.onkeydown = e => {
   if (dialog.open) return;
+  if (typeof Monitor !== 'undefined' && Monitor.current) return Monitor.key(e);
   if (!$('busy').hidden) {
     if (e.key === 'Escape' && !$('cancelLoad').hidden) $('cancelLoad').click();
     if (!['Tab','Enter',' '].includes(e.key)) e.preventDefault();

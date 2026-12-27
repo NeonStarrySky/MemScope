@@ -62,13 +62,13 @@ function sessionInfo() {
   const states = ['未结束或异常中断','已结束','已达上限','已手动停止','写入错误'];
   const rows = [
     ['程序',meta.name + ' · ' + meta.bits + ' 位'],
-    ['来源',S.source.demo ? '实测示例 · 仅两个数组' : S.source.live ? '最近一批的实时预览' :
+    ['来源',S.source.sample ? '监视样本 · 1/'+S.source.sample : S.source.demo ? '实测示例 · 仅两个数组' : S.source.live ? '最近一批的实时预览' :
       meta.libraries ? '主程序与动态库等用户态指令' : '主程序指令'],
     ['采集状态',S.source.live ? S.live ? '正在采集' : '仅预览快照' : states[meta.status]],
     ['开始方式',meta.manual ? '手动开始（批次边界）' : '立即记录'],
     ['主模块起点',hex(meta.base)],['进程 ID',meta.pid],['线程数',num(threads.length)],
     ['当前筛选 / 总事件', num(n) + ' / ' + num(meta.count)],
-    ['筛选后的访问字节总量',bytes(volume)],['跳过设置',num(meta.skip) + ' 次'],
+    ['筛选后的访问字节总量',bytes(volume)],S.source.sample ? ['跳过批次',num(S.source.loss)] : ['跳过设置',num(meta.skip) + ' 次'],
     ['渲染方式',paint.backend],['建立索引',S.perf.index.toFixed(1) + ' ms']
   ];
   const info = rows.map(([k,v]) => '<div><dt>' + k + '</dt><dd title="' + esc(v) + '">' + esc(v) + '</dd></div>').join('');
@@ -96,7 +96,7 @@ $('explain').onclick = explain;
 $('sessionInfo').onclick = sessionInfo;
 
 let target = null, savedDir = '', lastLiveCount = -1, incoming = null, latest = null;
-function captureDialog() {
+function captureDialog(wantMonitor = false) {
   if (S.live) return toast('已有一个采集任务正在运行。');
   if (!host) {
     showDialog('在桌面版采集程序', '<p>这个离线查看器可以回放示例和 .mtrace 文件。要采集已有的 Windows 程序，请打开桌面发行包里的 <em>MemScope.exe</em>。</p>' +
@@ -106,22 +106,37 @@ function captureDialog() {
     $('demoHere').onclick = () => { dialog.close(); loadDemo('transpose'); };
     return;
   }
-  showDialog('采集程序', [
+  showDialog('启动程序', [
+    '<div id="launchMode" class="segmented"><button id="useMonitor">实时监视</button><button id="useTrace">完整采集</button></div>',
     '<div class="field">目标程序<div class="choose-path"><input id="target" readonly placeholder="选择本地 .exe" aria-label="目标程序"><button id="browse" class="outlined">浏览…</button></div></div>',
     '<small id="architecture">支持 Windows x64 和 x86 原生程序。<button id="tryExample" class="link">使用示例 matrix.exe</button></small>',
     '<label class="field">命令行参数 <input id="args" maxlength="4096" placeholder="可留空，按 Windows 命令行格式填写" spellcheck="false"></label>',
-    '<div class="pair"><label class="field">最多记录<select id="cap"><option value="100000">10 万次 · 2.4 MB</option><option value="500000">50 万次 · 12 MB</option><option value="1000000" selected>100 万次 · 24 MB</option><option value="5000000">500 万次 · 120 MB</option><option value="10000000">1,000 万次 · 240 MB</option></select></label>',
+    '<div id="monitorSettings"><label class="field">发送到地图的样本<select id="sampling"><option value="64">轻量 · 每 64 次约取 1 次</option><option value="8">精细 · 每 8 次约取 1 次</option><option value="1">逐条 · 适合访问量小的程序</option></select></label>',
+    '<small>持续观察主程序的 CPU 读写，无需写记录文件。抽样降低传输和绘图开销，程序仍会受到插桩影响。结束后可检查最近的样本。</small></div>',
+    '<div id="traceSettings"><div class="pair"><label class="field">最多记录<select id="cap"><option value="100000">10 万次 · 2.4 MB</option><option value="500000">50 万次 · 12 MB</option><option value="1000000" selected>100 万次 · 24 MB</option><option value="5000000">500 万次 · 120 MB</option><option value="10000000">1,000 万次 · 240 MB</option></select></label>',
     '<label class="field">先跳过的访问次数<input id="skip" type="number" min="0" max="1000000000" step="1" value="0"></label></div>',
     '<label class="checkbox"><input type="checkbox" id="manual">先启动程序，等我点击后再开始记录</label>',
     '<small id="manualHint" hidden>开始和停止按批次生效。每个线程的第一批可能包含点击前的部分访问。等待阶段也有采集开销。</small>',
     '<label class="checkbox"><input type="checkbox" id="libraries">同时记录主程序之外的用户态指令（含动态库）</label>',
-    '<label class="checkbox"><input type="checkbox" id="console">显示控制台，供交互式命令行程序使用</label>',
     '<small>默认记录主程序发出的访问，包括它读写的栈和堆。到达上限后停止写入，目标程序继续运行。</small>',
-    '<small id="pathHint"></small>',
+    '<small id="pathHint"></small></div>',
+    '<label class="checkbox"><input type="checkbox" id="console">显示控制台，供交互式命令行程序使用</label>',
     '<p class="warning">采集会实际运行所选文件，并可能使它变慢。请只选择可信且允许分析的程序。</p>',
     '<p id="problem" class="problem" role="alert" hidden></p>',
     '<div class="actions"><button class="quiet" id="cancelCapture">取消</button><button id="run" class="primary" disabled>开始采集</button></div>'
   ].join(''));
+  const mode = live => {
+    wantMonitor = live;
+    $('monitorSettings').hidden = !live;
+    $('traceSettings').hidden = live;
+    $('useMonitor').classList.toggle('active',live);
+    $('useTrace').classList.toggle('active',!live);
+    pressed($('useMonitor'),live); pressed($('useTrace'),!live);
+    set('run',live ? '启动并监视' : $('manual').checked ? '启动并等待' : '开始采集');
+  };
+  $('useMonitor').onclick = () => mode(true);
+  $('useTrace').onclick = () => mode(false);
+  mode(wantMonitor === true);
   if (savedDir) set('pathHint', '记录保存在 ' + savedDir);
   $('cancelCapture').onclick = () => dialog.close();
   const choose = action => {
@@ -140,9 +155,11 @@ function captureDialog() {
   };
   if (target) showTarget();
   $('run').onclick = () => {
-    if (!target || !$('skip').reportValidity()) return;
+    if (!target || (!wantMonitor && !$('skip').reportValidity())) return;
     $('run').disabled = true;
     $('problem').hidden = true;
+    if (wantMonitor) return send({action:'monitor', target:target.key, args:$('args').value,
+        console:$('console').checked, rate:Number($('sampling').value)});
     send({ action:'start', target:target.key, args:$('args').value, limit:Number($('cap').value),
            skip:Number($('skip').value), libraries:$('libraries').checked, console:$('console').checked,
            manual:$('manual').checked });
@@ -213,6 +230,8 @@ function showWaiting(name, manual) {
 async function nativeMessage({ data:m }) {
   if (!m || !m.type) return;
   switch (m.type) {
+    case 'monitorDock': Monitor.docked(m.docked); break;
+    case 'monitorEnd': Monitor.end(m); break;
     case 'config': savedDir = m.directory; break;
     case 'target':
       target = m;
@@ -283,7 +302,9 @@ async function nativeMessage({ data:m }) {
     }
   }
 }
-$('capture').onclick = captureDialog;
+$('capture').onclick = () => captureDialog(false);
+$('monitor').hidden = !host;
+$('monitor').onclick = () => captureDialog(true);
 $('beginRecording').onclick = () => {
   $('beginRecording').disabled = true;
   send({ action:'beginRecording' });
@@ -296,6 +317,7 @@ $('stop').onclick = () => {
 };
 host?.addEventListener('message', nativeMessage);
 host?.addEventListener('sharedbufferreceived', e => {
+  if (e.additionalData?.monitor) return Monitor.start(e.getBuffer(),e.additionalData);
   const { key, offset } = e.additionalData;
   const source = e.getBuffer();
   try {

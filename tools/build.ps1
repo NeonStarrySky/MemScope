@@ -48,7 +48,7 @@ try {
     $wv = "$root\.deps\webview2\lib\net462\Microsoft.Web.WebView2"
     Copy-Item -LiteralPath "$wv.Core.dll","$wv.WinForms.dll" -Destination $outDir -Force
     foreach ($item in 'index.html','app.js','controls.js','desktop.js','engine.js',
-                       'icons.js','render.js','report.js','samples.js','style.css','mark.svg') {
+                       'icons.js','render.js','report.js','monitor.js','stream.js','samples.js','style.css','mark.svg') {
         Copy-Item -LiteralPath "ui/$item" -Destination "$outDir\ui" -Force
         $files += "ui/$item"
     }
@@ -63,7 +63,7 @@ try {
     $options = @('/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:65001',
         '/win32manifest:desktop\app.manifest','/win32icon:build\MemScope.ico',
         '/reference:System.Web.Extensions.dll',"/reference:$wv.Core.dll","/reference:$wv.WinForms.dll",
-        "/out:$outDir\MemScope.exe",'desktop\MemScope.cs','desktop\Capture.cs')
+        "/out:$outDir\MemScope.exe",'desktop\MemScope.cs','desktop\Capture.cs','desktop\MonitorSession.cs')
     if ($Smoke) { $options += '/define:SMOKE','tests\DesktopSmoke.cs' }
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @options
     if ($LASTEXITCODE) { throw 'Desktop compilation failed' }
