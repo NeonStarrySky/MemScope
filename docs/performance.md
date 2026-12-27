@@ -60,12 +60,23 @@ pwsh -File .\tools\build.ps1 -Package
 
 输出为 `dist\MemScope`、`dist\MemScope-Windows-x64.zip` 和独立的 `dist\MemScope-Viewer.html`。本地修改界面后可加 `-SkipNative` 跳过已编译的原生组件。需要重新生成内置实测示例时，先构建，执行 `python -B tools/samples.py`，再构建一次。因系统分配地址和线程号不同，重新生成的示例二进制内容可能不同。
 
+## 持续监视的测量
+
+实时监视单独使用两块固定大小的共享内存，分别连接采集器和只读 WebView2 地图。每块包含 12 KiB 控制区和 6 MiB 数据区。每个槽位先标为写入中，写完才发布序号。接收端在复制前后核对序号。轻量、精细和逐条模式分别使用 1,024、512、256 个槽位，容量分别为 64、512、1,024 个样本每槽。数据过快时丢弃过期批次，避免目标等待地图。单独的快照缓存保留最近 131,072 个已收到的样本。
+
+轻量模式在一个有 60 帧上限的本地 x64 OpenGL 应用上测试，程序含 1,000 个精灵。目标窗口隐藏，桌面监视窗口可见，使用 WebGL 2。进入第 181 帧后，15.3636 秒内地图提交 921 帧，约 59.95 FPS。其中 839 帧收到了新样本，约 54.61 帧每秒。计数器增量为 5,752,448 个样本，跳过 0 批。衰减帧也需要绘制。上述统计不保证显示器实际呈现了每一帧。
+
+另一组同机测试每轮预热后测约 12 秒。原生运行与轻量监视的应用帧率分别为 59.57、59.67 FPS。目标进程平均占用约 0.69、0.80 个逻辑核心，工作集中位数约 113、253 MiB。两轮从启动测试到首帧分别约 2.4、20.1 秒，监视轮包括桌面宿主启动。CPU 与内存数据不含监视器及其 WebView2 渲染进程。启动开销明显，限帧和负载波动会掩盖耗时差异。本次结果无法代表无帧率上限的应用。
+
 ## 复现实验
 
 以下命令仅用于源码工作区。测试用到 Node.js、Python 3.12 和已安装的 Microsoft Edge。浏览器测试还需 Python 包 `playwright`。脚本默认使用独立测试窗口或无界面模式，不使用日常浏览器会话。请预留至少 1 GiB 空闲磁盘，分开运行压力测试。
 
 ```powershell
-node --test --test-reporter=spec tests/engine.test.js
+node --test --test-reporter=spec tests/engine.test.js tests/stream.test.js
+python -B -X utf8 tests/stream_test.py
+python -B -X utf8 tests/monitor_ui.py
+python -B -X utf8 tests/monitor_ui.py --cpu
 python -B tests/native_test.py
 python -B -X utf8 tests/release_test.py
 python -B -X utf8 tests/ui_test.py --document dist/MemScope/ui/index.html
