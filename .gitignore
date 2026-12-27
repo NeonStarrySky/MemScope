@@ -1,0 +1,11 @@
+/.deps/
+/build/
+/dist/
+/out/
+*.mtrace
+*.user
+*.log
+__pycache__/
+.vs/
+.vscode/
+node_modules/
