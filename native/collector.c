@@ -16,7 +16,7 @@ typedef struct {
     char magic[8];
     uint32_t bytes, stride, bits, include_libraries, pid, status;
     uint64_t image_base, image_end;
-    uint32_t limit, skip, missed_sites, reserved;
+    uint32_t limit, skip, missed_sites, manual;
     char name[64];
 } Header;
 
@@ -34,7 +34,8 @@ static void *gate;
 static file_t output = INVALID_FILE;
 static volatile int done, missed;
 static uint32_t count, ignore;
-static char stop_file[1024];
+static char stop_file[1024], start_file[1024];
+static bool waiting_for_start;
 static uint64_t check_after;
 
 static bool write_all(const void *data, size_t bytes)
@@ -82,6 +83,20 @@ static void flush(void *ctx, void *data, size_t bytes)
     }
     dr_mutex_lock(gate);
     if (!dr_atomic_load32(&done)) {
+        if (waiting_for_start) {
+            if (dr_file_exists(stop_file)) {
+                finish(STOPPED);
+                dr_mutex_unlock(gate);
+                return;
+            }
+            if (!dr_file_exists(start_file)) {
+                dr_mutex_unlock(gate);
+                return;
+            }
+            /* The first committed batch may straddle the user's click.
+             * Keep it so a short interaction is visible even on program exit. */
+            waiting_for_start = false;
+        }
         uint32_t skip = n < ignore ? n : ignore;
         ignore -= skip;
         n -= skip;
@@ -237,11 +252,13 @@ static uint32_t number(const char *s)
 DR_EXPORT void dr_client_main(client_id_t id, int argc, const char *argv[])
 {
     dr_set_client_name("MemScope memory-access profiler", "");
-    if (argc != 5 || (header.limit = number(argv[2])) == 0 || header.limit > MAX_EVENTS ||
+    if ((argc != 5 && argc != 6) || (header.limit = number(argv[2])) == 0 || header.limit > MAX_EVENTS ||
         (header.include_libraries = number(argv[3])) > 1 ||
         (header.skip = number(argv[4])) > 1000000000 ||
+        (argc == 6 && (header.manual = number(argv[5])) > 1) ||
+        dr_snprintf(start_file, sizeof(start_file), "%s.start", argv[1]) <= 0 ||
         dr_snprintf(stop_file, sizeof(stop_file), "%s.stop", argv[1]) <= 0) {
-        dr_fprintf(STDERR, "MemScope: expected <new file> <limit> <all:0|1> <skip>.\n");
+        dr_fprintf(STDERR, "MemScope: expected <new file> <limit> <all:0|1> <skip> [manual:0|1].\n");
         return;
     }
     module_data_t *image = dr_get_main_module();
@@ -252,6 +269,7 @@ DR_EXPORT void dr_client_main(client_id_t id, int argc, const char *argv[])
     dr_free_module_data(image);
     header.pid = dr_get_process_id();
     ignore = header.skip;
+    waiting_for_start = header.manual != 0;
     dr_snprintf(header.name, sizeof(header.name), "%s", dr_get_application_name());
     header.name[sizeof(header.name)-1] = 0;
     output = dr_open_file(argv[1], DR_FILE_WRITE_REQUIRE_NEW);

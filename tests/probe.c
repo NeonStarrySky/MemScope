@@ -32,7 +32,8 @@ int main(int argc, char **argv)
         CloseHandle(h);
     }
     if (argc >= 2 && argv[1][0] == 's') {
-        for (int j = 0; j < 15; ++j) {
+        int repeats = argc >= 3 ? atoi(argv[2]) : 15;
+        for (int j = 0; j < repeats; ++j) {
             Sleep(120);
             copy_once(NULL);
         }
