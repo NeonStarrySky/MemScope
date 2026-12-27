@@ -24,6 +24,7 @@ const icons = {
   read:'M12 20V4m-6 6 6-6 6 6M4 17v3h16v-3',
   write:'M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3',
   check:'m4 12 5 5L20 6', save:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+  link:'M9.5 14.5l5-5M7 9l-3 3a5.7 5.7 0 0 0 8 8l3-3M9 7l3-3a5.7 5.7 0 1 1 8 8l-3 3',
   grid:'M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z',
   file:'M6 2h8l5 5v15H5V2h1Zm7 0v6h6M8 13h8m-8 4h6',
   code:'m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',

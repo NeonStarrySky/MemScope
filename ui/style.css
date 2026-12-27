@@ -53,7 +53,7 @@ h3 {font-size:14px;font-weight:600}
 .topbar .outlined {padding:0 16px}
 .topbar #help {margin-right:4px}
 #live,.notice {margin:var(--gap) var(--pad) 0;display:flex;align-items:center;gap:10px;min-height:42px;font-size:13px;flex:none;border:1px solid #6a5132;background:#30271e;color:#f1bd82;border-radius:8px;padding:6px 12px}
-.notice span {flex:1}
+.notice span {flex:1;overflow-wrap:anywhere;min-width:0}
 .notice button {color:inherit}
 #live {color:var(--text);border-color:#275858;background:#122a2e}
 #liveTime,#liveCount {font:13px var(--mono)}
@@ -104,6 +104,21 @@ canvas {display:block;position:absolute;inset:0;width:100%;height:100%}
 .axis .focus {color:var(--primary)}
 #empty {position:absolute;inset:0;background:#10161ee8;z-index:3;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;cursor:default}
 #empty i {width:30px;height:30px;color:var(--sub)}
+#waiting {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;z-index:4;background:#101820f0;color:var(--sub);cursor:default;border-radius:7px;padding:15px;text-align:center}
+#waiting strong {color:var(--text);font-size:17px}
+#waiting i {width:28px;height:28px;color:var(--read)}
+#waiting span {font-size:13px}
+.capturing .inspect {opacity:.45;pointer-events:none}
+.capturing #plot {pointer-events:none}
+.capturing .tools {opacity:.5;pointer-events:none}
+.streaming #events,.streaming #pinControls,.streaming #unpin,.streaming #timeline {pointer-events:none}
+.streaming #grid {cursor:default}
+.streaming .stats button:disabled,.streaming #scale:disabled,.streaming #search:disabled,.streaming #region:disabled {opacity:.9}
+.streaming .map-bottom .hint {font-size:0;gap:0}
+.streaming .map-bottom .hint > * {display:none}
+.streaming .map-bottom .hint:after {content:"暂停预览后可单步检查";font-size:12px}
+#freeze[aria-pressed=true] {color:var(--read);border-color:var(--read)}
+.capturing .player {opacity:.5;pointer-events:none}
 .map-bottom {gap:12px;height:47px;font-size:12px;color:var(--muted);flex:none}
 .map-bottom .divider {height:12px}
 .hint,.scale-key {display:flex;align-items:center;gap:7px;white-space:nowrap}
@@ -135,6 +150,9 @@ dl>div {display:flex;align-items:baseline;gap:8px;justify-content:space-between}
 dt {color:var(--sub);font-size:13px;white-space:nowrap}
 dd {font-size:13px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:text}
 dd.mono {font-size:13px}
+#pcFilter {min-height:20px;vertical-align:middle;font-size:inherit;gap:5px;padding:0 3px;color:var(--text)}
+#pcFilter i {height:14px;width:14px;color:var(--muted)}
+#pcFilter:hover,#pcFilter:hover i,#pcFilter[aria-pressed=true],#pcFilter[aria-pressed=true] i,#delta {color:var(--read)}
 #origin {color:#c6d4e4}
 .pin-controls {margin-top:12px;justify-content:space-between;border-top:1px solid var(--line);padding-top:7px;font-size:12px;color:var(--sub)}
 .log-head {min-height:44px;padding:0 20px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
@@ -198,6 +216,12 @@ dd.mono {font-size:13px}
 #toast {position:fixed;bottom:32px;left:50%;transform:translateX(-50%);background:#233043;color:#f2f6fa;padding:11px 18px;font-size:13px;z-index:25;max-width:90vw}
 .cover,#dropzone {position:fixed;inset:0;background:#080e17ae;display:flex;justify-content:center;align-items:center;z-index:20;backdrop-filter:blur(3px)}
 .cover>div {padding:15px 22px;display:flex;align-items:center;gap:12px;font-size:14px}
+#busy>div {flex-wrap:wrap;max-width:370px}
+#cancelLoad {margin-left:auto;border:1px solid var(--hi)}
+#reopen {flex-shrink:0}
+#busyProgress {height:5px;flex:0 0 100%;appearance:none;border:0;background:#28384b;border-radius:3px;overflow:hidden}
+#busyProgress::-webkit-progress-bar {background:#28384b}
+#busyProgress::-webkit-progress-value {background:var(--primary);transition:width .09s}
 .spinner {border:2px solid #34495b;border-top-color:var(--read);border-radius:50%;width:19px;height:19px;animation:spin .8s linear infinite}
 @keyframes spin {to {transform:rotate(360deg)}}
 #dropzone {background:#0c1d25ed;color:var(--primary);font-size:18px;flex-direction:column;gap:18px;pointer-events:none;outline:1px dashed #46dfcb80;outline-offset:-26px}
@@ -245,7 +269,7 @@ input[type=checkbox] {accent-color:var(--primary);width:16px;height:16px;margin:
   .stats {gap:4px}
   .map-title h1 {margin-right:2px}
   .tools {gap:2px}
-  .tools #search span {max-width:19ch}
+  .tools #search span {font-size:11px}
   .hint span {display:none}
 }
 @container (max-width:615px) {

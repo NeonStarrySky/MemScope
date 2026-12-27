@@ -168,12 +168,80 @@ const MemoryPaint = (() => {
       this.draw(colors, this.ratio);
       return max;
     }
-    overlay(frame, map, hover) {
+    link(ctx, frame, map, width, height) {
+      const [from,to] = frame.pair;
+      const a = cellFor(from.addr,frame.view,map), b = cellFor(to.addr,frame.view,map);
+      if (a < 0 || b < 0 || a === b) return;
+      const x1 = (a % W + .5) * width / W, y1 = ((a >> 6) + .5) * height / H;
+      const x2 = (b % W + .5) * width / W, y2 = ((b >> 6) + .5) * height / H;
+      const dy = y2 - y1;
+      if (Math.hypot(x2-x1,dy) < 30) return;
+      ctx.save();
+      ctx.scale(this.ratio,this.ratio);
+      const gradient = ctx.createLinearGradient(x1,y1,x2,y2);
+      gradient.addColorStop(0,'#86ffeb');
+      gradient.addColorStop(.5,'#ccdae3');
+      gradient.addColorStop(1,'#ffbb88');
+      ctx.beginPath();
+      ctx.moveTo(x1,y1);
+      ctx.bezierCurveTo(x1,y1 + dy*.71,x2,y2 - dy*.71,x2,y2);
+      ctx.strokeStyle = '#091119cb';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = gradient;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash(frame.current.write ? [] : [5,4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (const [x,y,color] of [[x1,y1,'#64f1da'],[x2,y2,'#ffac72']]) {
+        ctx.beginPath();
+        ctx.arc(x,y,Math.min(4.2,height/H*.31),0,2*Math.PI);
+        ctx.fillStyle = '#101a24';
+        ctx.fill();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.7;
+        ctx.stroke();
+      }
+      if (width > 505 && Math.abs(dy) > 56 && ctx.roundRect) {
+        const subscript = addr => {
+          const i = (addr - map.pages[0]) / 4 % 16384;
+          return '[' + Math.floor(i / 128) + '][' + (i % 128) + ']';
+        };
+        const left = 'A' + subscript(from.addr), right = 'B' + subscript(to.addr);
+        ctx.font = '600 12px Consolas, monospace';
+        ctx.textBaseline = 'middle';
+        const aWidth = ctx.measureText(left).width, bWidth = ctx.measureText(right).width;
+        const labelWidth = aWidth + bWidth + 50;
+        const x = clamp((x1 + x2 - labelWidth) / 2, 2, width - labelWidth - 2);
+        const y = (y1 + y2) / 2;
+        ctx.beginPath();
+        ctx.roundRect(x,y - 13,labelWidth,26,7);
+        ctx.fillStyle = '#0b121bf7';
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#435465';
+        ctx.stroke();
+        ctx.fillStyle = '#66ead5';
+        ctx.fillText(left,x+10,y+1);
+        ctx.fillStyle = '#ffab6d';
+        ctx.fillText(right,x+40+aWidth,y+1);
+        const at = x+25+aWidth;
+        ctx.strokeStyle = '#c3d0de';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(at-6,y); ctx.lineTo(at+6,y);
+        ctx.moveTo(at+2,y-4); ctx.lineTo(at+6,y); ctx.lineTo(at+2,y+4);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    overlay(frame, map, hover, connect) {
       const { current, view, pin } = frame;
       const ctx = this.marks.getContext('2d'), ratio = this.ratio;
       const width = this.marks.width, height = this.marks.height;
       const w = width / W, h = height / H;
       ctx.clearRect(0, 0, width, height);
+      if (connect) this.link(ctx,frame,map,width/ratio,height/ratio);
       const box = (cell, color, weight) => {
         if (cell < 0 || cell >= N) return;
         const x = cell % W * w, y = (cell >> 6) * h;

@@ -1,7 +1,6 @@
 """Exercise the real local viewer through Edge, including the non-WebGL path."""
 import argparse
 from pathlib import Path
-import time
 from playwright.sync_api import sync_playwright, expect
 from preview import ROOT, OUT, ready, open_browser
 
@@ -35,6 +34,37 @@ def run(pw, cpu, document):
     assert q('#byteDiagram b.active').count() == 4
     if cpu: assert page.evaluate("paint.backend") == 'Canvas 2D'
     if not cpu: page.screenshot(path=OUT / 'main.png')
+    assert page.evaluate('S.frame.pair[0].pos===20957 && S.frame.pair[1].pos===20958')
+    click('pair')
+    expect(q('#pair')).to_have_attribute('aria-pressed','false')
+    click('pair')
+    expect(q('#pair')).to_have_attribute('aria-pressed','true')
+    q('[data-op=read]').click()
+    check('now','10,479')
+    settled()
+    assert page.evaluate('S.frame.current.original===20957 && !S.frame.pair')
+    expect(q('#pair')).to_be_hidden()
+    q('[data-op=read]').click()
+    check('now','20,958')
+    settled()
+    assert page.evaluate('S.frame.current.original===20958')
+    click('pcFilter')
+    check('total','/ 16,384')
+    check('delta','+512 B · 8 格')
+    click('plus')
+    check('delta','+512 B · 16 格')
+    click('pcFilter')
+    check('total','/ 32,768')
+    check('now','20,958')
+    settled()
+    click('fit')
+    check('scale','64 B / 格')
+    # Stop the candidate worker before it can replace the open recording.
+    assert page.evaluate("""async () => {
+        const old=S.worker, pendingLoad=openBuffer(new ArrayBuffer(256),{ fileName:'cancel.mtrace' });
+        $('cancelLoad').click(); await pendingLoad;
+        return S.worker===old && !S.busy && $('busy').hidden && $('notice').hidden;
+    }""")
     click('next')
     check('now','20,959')
     check('typeBadge','读取')
@@ -143,6 +173,11 @@ def run(pw, cpu, document):
     page.keyboard.press('Escape')
     q('#file').set_input_files(temp)
     check('sourceName','matrix.exe')
+    click('pcFilter')
+    check('total','/ 16,384')
+    check('delta','+4 B')
+    click('pcFilter')
+    check('total','/ 32,768')
     q('#file').set_input_files({'name':'bad.mtrace', 'mimeType':'application/octet-stream', 'buffer':b'bad'})
     expect(q('#notice')).to_contain_text('不完整')
     check('sourceName','matrix.exe')

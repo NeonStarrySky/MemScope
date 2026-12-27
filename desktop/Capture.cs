@@ -87,11 +87,13 @@ namespace MemScope
         internal bool Ended { get; private set; }
         internal string Warning { get; private set; }
         internal bool StopRequested { get { return stopAt >= 0; } }
+        internal bool Waiting { get; private set; }
         private Process runner;
         private long stopAt = -1;
         private int lastCount;
         private int unreadable;
         private string Marker { get { return PathName + ".stop"; } }
+        private string StartMarker { get { return PathName + ".start"; } }
 
         internal static string Quote(string path)
         {
@@ -103,7 +105,7 @@ namespace MemScope
         }
 
         internal Capture(string exe, string args, int limit, int skip, bool libraries,
-                         bool console, string directory)
+                         bool console, string directory, bool manual)
         {
             int bits = LocalFiles.CheckTarget(exe);
             if (args.Length > 4096 || args.IndexOfAny(new[] { '\0', '\r', '\n' }) >= 0)
@@ -117,7 +119,7 @@ namespace MemScope
                 throw new FileNotFoundException("缺少采集组件，请解压完整的 MemScope 目录。");
             if ((root + directory).Contains(";"))
                 throw new InvalidOperationException("采集组件和记录目录的路径不能含有分号。");
-            var label = Path.GetFileNameWithoutExtension(exe);
+            var label = Path.GetFileNameWithoutExtension(exe).Replace(';','_');
             if (label.Length > 40) label = label.Substring(0, 40);
             string file = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) +
                 "-" + label + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".mtrace";
@@ -126,12 +128,13 @@ namespace MemScope
                 throw new IOException("记录路径太长，请将 MemScope 放在较短的本地目录。");
             Name = Path.GetFileName(exe);
             Limit = limit;
+            Waiting = manual;
             var disk = new DriveInfo(Path.GetPathRoot(directory));
             if (disk.AvailableFreeSpace < 24L * limit + 10485760)
                 throw new IOException("记录盘可用空间不足，请调低采集上限。");
             string command = "-quiet -no_follow_children -msgbox_mask 0 -stderr_mask 63 -c " +
                 Quote(client) + " " + Quote(PathName) + " " + limit + " " +
-                (libraries ? "1" : "0") + " " + skip + " -- " + Quote(exe);
+                (libraries ? "1" : "0") + " " + skip + (manual ? " 1" : " 0") + " -- " + Quote(exe);
             if (!String.IsNullOrWhiteSpace(args)) command += " " + args;
             var info = new ProcessStartInfo(tool, command) {
                 UseShellExecute = false, CreateNoWindow = !console,
@@ -139,6 +142,14 @@ namespace MemScope
             };
             runner = Process.Start(info);
             if (runner == null) throw new InvalidOperationException("无法启动采集程序。");
+        }
+
+        internal void BeginRecording()
+        {
+            if (Ended || StopRequested || !Waiting) return;
+            using (var stream = File.Open(StartMarker, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) {}
+            Waiting = false;
+            Timer.Restart();
         }
 
         internal void Stop()
@@ -149,7 +160,7 @@ namespace MemScope
         }
 
         // The WebView only receives a small tail sample while recording. On
-        // completion it fetches the original binary via a local resource stream.
+        // completion it fetches the original binary via read-only shared buffers.
         internal string Poll()
         {
             bool exited = runner.HasExited;
@@ -196,6 +207,9 @@ namespace MemScope
                 if (exited && runner.ExitCode != 0)
                     Warning = "目标或采集器的退出码为 0x" + runner.ExitCode.ToString("X8") + "。";
                 if (Status == 4) Warning = "采集器写盘失败，请检查目录权限和可用空间。";
+                if (Waiting && Count == 0 && Warning == null)
+                    throw new InvalidOperationException(StopRequested ? "已取消本次记录。目标程序仍可继续运行。" :
+                        "程序在开始记录前已退出。运行时间较短的程序请使用立即记录。");
                 if (Count == 0)
                     throw new InvalidOperationException((Warning ?? "") +
                         "没有可回放的访问。请检查参数，尝试减小跳过数量、包含动态库，或改用原生 EXE。");
@@ -219,9 +233,11 @@ namespace MemScope
             {
                 try { Stop(); } catch (IOException) {} catch (UnauthorizedAccessException) {}
             }
-            if (StopRequested && (runner.HasExited || Status != 0) && File.Exists(Marker))
+            if (runner.HasExited || Status != 0)
             {
-                try { File.Delete(Marker); } catch (IOException) {} catch (UnauthorizedAccessException) {}
+                foreach (var marker in new[] { Marker, StartMarker })
+                    if (File.Exists(marker))
+                        try { File.Delete(marker); } catch (IOException) {} catch (UnauthorizedAccessException) {}
             }
             runner.Dispose();
             runner = null;

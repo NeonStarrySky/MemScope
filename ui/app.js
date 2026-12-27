@@ -16,13 +16,14 @@ const bytes = n => {
   while (n >= 1024 && i < 4) { n /= 1024; ++i; }
   return Number(n.toFixed(2)) + ' ' + ['B','KiB','MiB','GiB','TiB'][i];
 };
-const emptyFilter = () => ({ op:'all', tid:null, omitStack:false });
+const emptyFilter = () => ({ op:'all', tid:null, pc:null, omitStack:false });
 const S = {
   index:null, frame:null, source:null, worker:null, view:null, pos:1,
   pin:null, hover:-1, keyCell:-1, follow:false, mode:'trail', trail:0,
-  filter:emptyFilter(), playing:false, rate:2000, loop:false, busy:0,
-  perf:{ index:0, frame:0 }, live:false, revision:0, hoverPoint:null
+  filter:emptyFilter(), playing:false, rate:2000, loop:false, busy:0, links:true,
+  perf:{ index:0, frame:0 }, live:false, frozen:false, revision:0, hoverPoint:null, filterAnchor:null
 };
+const streaming = () => S.live && !S.frozen;
 const demos = {
   transpose:{ name:'矩阵转置', icon:'grid', sub:'按行读取，按列写入', hint:'为什么写入形成了竖条？' },
   tiled:{ name:'分块转置', icon:'layers', sub:'每次处理一个 16 × 16 小块', hint:'分块后，访问范围有什么变化？' },
@@ -48,16 +49,27 @@ function toast(message, duration = 2700) {
   $('toast').hidden = false;
   toastTimer = setTimeout(() => $('toast').hidden = true, duration);
 }
-function notice(message) {
+function notice(message, retryKey) {
   $('notice').hidden = !message;
   $('notice').querySelector('span').textContent = message || '';
+  $('reopen').hidden = !retryKey;
+  $('reopen').onclick = retryKey ? () => send({ action:'reopen', key:retryKey }) : null;
 }
-$('notice').querySelector('button').onclick = () => notice('');
-function busy(label) {
+$('notice').querySelector('button.icon').onclick = () => notice('');
+function busy(label, cancel) {
   clearTimeout(busyTimer);
+  $('cancelLoad').hidden = !cancel;
+  $('cancelLoad').onclick = cancel || null;
   if (!label) { $('busy').hidden = true; return; }
   set('busyText', label);
+  $('busyProgress').hidden = true;
   busyTimer = setTimeout(() => $('busy').hidden = false, 160);
+}
+function progress(label, percent) {
+  const value = clamp(Math.round(percent),0,100);
+  set('busyText',label + ' · ' + value + '%');
+  $('busyProgress').hidden = false;
+  $('busyProgress').value = value;
 }
 
 function makeWorker() {
@@ -74,6 +86,10 @@ function makeWorker() {
   worker.onmessage = ({ data }) => {
     const r = requests.get(data.id);
     if (!r) return;
+    if (data.progress != null) {
+      if (r.revision === S.revision) progress(data.label,data.progress);
+      return;
+    }
     requests.delete(data.id);
     if (data.error) r.reject(Error(data.error));
     else r.resolve(data);
@@ -82,7 +98,7 @@ function makeWorker() {
     send(type, payload, transfer = []) {
       const id = ++serial;
       return new Promise((resolve, reject) => {
-        requests.set(id, { resolve, reject });
+        requests.set(id, { resolve, reject, revision:S.revision });
         worker.postMessage({ id, type, payload }, transfer);
       });
     },
@@ -102,6 +118,7 @@ function initialView() {
   return regions.length === 1 ? fitRegion(regions[0]) : overview(S.index);
 }
 function resetUI() {
+  S.frame = null;
   S.hover = S.keyCell = -1;
   S.pin = null;
   S.follow = false;
@@ -109,7 +126,6 @@ function resetUI() {
   hideTip();
   gridKey = lastSelected = lastLog = lastStats = '';
   $('empty').hidden = !!S.index.n;
-  for (const id of ['home','play','previous','next','loop','position','rate','fit','search','follow','region','scale','trail']) $(id).disabled = !S.index.n;
   paint.resize();
   paint.graph(S.index);
   drawRuler();
@@ -117,13 +133,16 @@ function resetUI() {
 }
 
 function showIndex(result, source, keep = false) {
-  const progress = keep && S.index?.n ? S.pos / S.index.n : 0;
+  const v = S.view;
+  const keepView = keep && result.n && v && !v.compact &&
+    result.map.regions.some(r => r.lo < v.base + N * v.scale && r.hi > v.base);
   S.index = result;
   S.source = source;
-  S.view = initialView();
-  S.pos = result.n ? keep ? clamp(Math.round(progress * result.n), 1, result.n)
+  S.view = keepView ? v : initialView();
+  S.pos = result.n ? keep ? result.position
     : source.demo ? 20958 : result.n : 0;
   if (!keep) {
+    S.filterAnchor = null;
     S.loop = !!source.demo;
     S.trail = 0;
     S.mode = source.demo || source.live ? 'trail' : 'heat';
@@ -131,8 +150,9 @@ function showIndex(result, source, keep = false) {
   }
   const { meta } = result;
   set('sourceName', source.demo ? demos[source.demo].name : meta.name);
-  set('sourceTag', source.demo ? '实测示例' : source.live ? '实时预览' : meta.bits === 64 ? 'x64' : 'x86');
-  set('lesson', source.demo ? demos[source.demo].hint : source.live ? '预览最新一批已写入的访问' : '如何读懂这张内存地图？');
+  set('sourceTag', source.demo ? '实测示例' : source.live ? !S.live ? '预览快照' : S.frozen ? '预览暂停' : '实时预览' : meta.bits === 64 ? 'x64' : 'x86');
+  set('lesson', source.demo ? demos[source.demo].hint : source.live ?
+    '预览 #' + num(source.offset + 1) + ' – #' + num(source.offset + meta.count) : '如何读懂这张内存地图？');
   $('source').title = source.demo ? '切换示例或打开记录' : meta.name;
   let message = '';
   if (!source.demo && !source.live) {
@@ -151,25 +171,39 @@ async function openBuffer(buffer, source) {
   const token = ++S.revision;
   stopPlayback();
   closeMenu();
-  if (!source.live) busy('正在解析访问记录…');
   S.busy = token;
-  const candidate = makeWorker();
+  const candidate = source.live && S.source?.live && S.worker ? S.worker : makeWorker();
+  let cancelled = false;
+  if (!source.live) busy('正在解析访问记录…', () => {
+    cancelled = true;
+    candidate.close();
+  });
   try {
     const filter = emptyFilter();
     const reply = await candidate.send('open', { buffer, filter }, [buffer]);
-    if (token !== S.revision) { candidate.close(); return; }
-    S.worker?.close();
+    if (token !== S.revision) { if (candidate !== S.worker) candidate.close(); return; }
+    if (candidate !== S.worker) S.worker?.close();
     S.worker = candidate;
     S.filter = filter;
     S.perf.index = reply.took;
     showIndex(reply.result, source);
   } catch (e) {
-    candidate.close();
-    if (token === S.revision) notice('记录未打开。' + e.message);
+    if (candidate !== S.worker) candidate.close();
+    if (token === S.revision) {
+      const message = cancelled ? '已取消加载。' : '记录未打开。' + e.message;
+      if (source.key) {
+        notice(message + '完整文件保存在 ' + source.path, source.key);
+        if (S.source?.live) {
+          S.source.fullKey = source.key;
+          set('sourceTag','预览快照');
+        }
+      } else if (cancelled) toast(message);
+      else notice(message);
+    }
   } finally {
     if (token === S.revision) {
       S.busy = 0;
-      busy(null);
+      if (!source.live || !incoming) busy(null);
       requestFrame();
     }
   }
@@ -186,17 +220,32 @@ async function loadDemo(id) {
 async function loadFile(file) {
   if (!file) return;
   if (S.live) return toast('请先结束采集。');
+  if (file.name?.toLowerCase().endsWith('.exe')) {
+    if (host?.postMessageWithAdditionalObjects) {
+      host.postMessageWithAdditionalObjects({ action:'dropTarget' }, [file]);
+      return;
+    }
+    return captureDialog();
+  }
   if (file.size > maxBytes) return notice('单份记录上限为 1,000 万条事件。');
-  if (file.name?.toLowerCase().endsWith('.exe')) return captureDialog();
   try {
-    busy('正在读取本地记录…');
-    const buffer = await file.arrayBuffer();
+    stopPlayback();
+    const buffer = await new Promise((resolve,reject) => {
+      const reader = new FileReader();
+      busy('正在读取本地记录…',() => reader.abort());
+      reader.onabort = () => resolve(null);
+      reader.onerror = () => reject(reader.error);
+      reader.onload = () => resolve(reader.result);
+      reader.onprogress = e => { if (e.lengthComputable && e.total) progress('读取本地文件', e.loaded/e.total * 100); };
+      reader.readAsArrayBuffer(file);
+    });
+    if (!buffer) { busy(null); toast('已取消读取。'); return; }
     return openBuffer(buffer, { blob:file, fileName:file.name });
   } catch (e) { busy(null); notice('无法读取文件。' + e.message); }
 }
 
 async function setFilter(changes) {
-  if (!S.worker || S.busy || S.live) return;
+  if (!S.worker || S.busy || streaming()) return;
   stopPlayback();
   closeMenu();
   const token = ++S.revision;
@@ -204,9 +253,11 @@ async function setFilter(changes) {
   busy('正在筛选并重建地址索引…');
   try {
     const filter = { ...S.filter, ...changes };
-    const reply = await S.worker.send('filter', filter);
+    const anchor = S.filterAnchor ?? S.frame?.current?.original ?? 1;
+    const reply = await S.worker.send('filter', { ...filter, anchor });
     if (token !== S.revision) return;
     S.filter = filter;
+    S.filterAnchor = anchor;
     S.perf.index = reply.took;
     showIndex(reply.result, S.source, true);
   } catch (e) {
@@ -224,11 +275,13 @@ async function setFilter(changes) {
 // latest requested position is retained. A seek never creates a queue of frames.
 async function requestFrame(jump = false) {
   if (!S.worker || S.busy) return;
+  if (jump) S.filterAnchor = null;
   wantJump = wantJump || jump;
   if (pending) { again = true; return; }
   pending = true;
   const token = S.revision;
-  const req = { pos:S.pos, view:S.view, trail:S.trail, pin:S.pin, follow:S.follow, jump:wantJump };
+  const req = { pos:S.pos, view:S.view, trail:S.trail, pin:S.pin, follow:S.follow, jump:wantJump,
+    demoPair:!!S.source.demo && S.filter.op === 'all' && S.filter.pc === null };
   wantJump = false;
   try {
     const { result:frame, took } = await S.worker.send('frame', req);
@@ -275,8 +328,8 @@ function axes(view) {
   set('regionTitle', view.compact ? '活跃页总览' : '连续地址');
   set('addressRange', view.compact ? num(map.pages.length) + ' 个活跃区块 · 已折叠空隙' : hex(view.base) + ' – ' + hex(end));
   set('scale', bytes(view.scale) + ' / 格');
-  $('minus').disabled = !S.index.n || view.scale >= 2 ** (S.index.meta.bits === 32 ? 21 : 36);
-  $('plus').disabled = !S.index.n || view.scale <= 1;
+  $('minus').disabled = streaming() || !S.index.n || view.scale >= maxScale();
+  $('plus').disabled = streaming() || !S.index.n || view.scale <= 1;
   $('search').title = (view.compact ? '按地址紧排活跃区块' : hex(view.base) + ' – ' + hex(end)) + ' · 定位地址 (G)';
 }
 
@@ -288,31 +341,51 @@ function syncTools() {
     pressed(el, on);
     el.classList.toggle('active', on);
   });
-  $('filters').classList.toggle('on', S.filter.tid !== null || S.filter.omitStack);
-  $('filters').querySelector('span').textContent = S.filter.tid !== null ? 'TID ' + S.filter.tid : '全部线程';
+  $('filters').classList.toggle('on', S.filter.tid !== null || S.filter.omitStack || S.filter.pc !== null);
+  $('filters').querySelector('span').textContent = S.filter.pc !== null ? '单条指令' :
+    S.filter.tid !== null ? 'TID ' + S.filter.tid : S.filter.omitStack ? '隐藏栈访问' : '全部线程';
   $('trail').querySelector('span').textContent = S.trail ? '最近 ' + num(S.trail) + ' 次' : S.mode === 'heat' ? '累计访问' : '全部轨迹';
   if (S.mode === 'trail') { set('keyStart', '较早'); set('keyEnd', '最近'); }
   pressed($('follow'), S.follow);
   pressed($('loop'), S.loop);
+  $('pair').hidden = !S.source?.demo || S.filter.op !== 'all' || S.filter.pc !== null;
+  pressed($('pcFilter'),S.filter.pc !== null);
+  pressed($('pair'),S.links);
   $('rate').querySelector('span').textContent = num(S.rate) + ' 次/秒';
   $('total').textContent = '/ ' + num(S.index.n);
   $('timeline').setAttribute('aria-valuemax', Math.max(1, S.index.n));
-  for (const id of ['filters','source','open']) $(id).disabled = S.live;
-  for (const button of $('ops').querySelectorAll('button')) button.disabled = S.live;
+  syncInputs();
+}
+function syncInputs() {
+  const locked = streaming(), off = locked || !S.index?.n;
+  for (const id of ['capture','source','open']) $(id).disabled = S.live;
+  for (const id of ['play','loop','position','rate','fit','search','follow','region','scale','trail','pair'])
+    $(id).disabled = off;
+  for (const button of document.querySelectorAll('#ops button, #styles button, #filters, #clearFilter'))
+    button.disabled = locked;
+  $('previous').disabled = $('home').disabled = off || S.pos <= 1;
+  $('next').disabled = off || S.pos >= S.index.n;
+  $('minus').disabled = off || S.view.scale >= maxScale();
+  $('plus').disabled = off || S.view.scale <= 1;
+  $('locate').disabled = off || !S.frame?.current;
+  $('pcFilter').disabled = locked || (!S.frame?.selected && S.filter.pc === null);
+  $('app').classList.toggle('streaming',locked);
+  $('timeline').setAttribute('aria-disabled',String(off));
 }
 
 for (let i = 0; i < 64; ++i) $('byteDiagram').appendChild(html('b'));
 const byteCells = [...$('byteDiagram').children];
 function inspectEvent(frame) {
   const item = frame.selected, match = frame.match;
-  const signature = [item?.pos, match?.hit, match?.count, frame.pin?.addr, frame.pos, S.revision].join();
+  const signature = [item?.pos, match?.hit, match?.count, frame.pin?.addr, frame.pos,
+    frame.view.scale, frame.view.compact, S.revision].join();
   if (signature === lastSelected) return;
   lastSelected = signature;
   set('inspectorTitle', match ? '已锁定地址块' : '访问详情');
   set('logTitle', match ? '本格访问' : '最近访问');
   $('pinControls').hidden = $('unpin').hidden = !match;
   $('locate').hidden = !!match;
-  $('locate').disabled = !item;
+  $('locate').disabled = streaming() || !item;
   $('copy').disabled = !item && !frame.pin;
   if (match) {
     $('pinPrev').disabled = !match.prior;
@@ -328,7 +401,7 @@ function inspectEvent(frame) {
   else badge.textContent = match?.next ? '尚未访问' : '无访问';
   set('width', item ? bytes(item.size) : '—');
   set('eventNo', item ? '#' + num(item.pos) : '');
-  $('eventNo').title = item ? '原始序号 #' + num(item.original) : '';
+  $('eventNo').title = item ? '完整记录中的序号 #' + num((S.source.offset || 0) + item.original) : '';
   set('eventAddress', item ? hex(item.addr) : frame.pin ? hex(frame.pin.addr) : '—');
   const offset = item ? item.addr % 64 : 0;
   const size = item ? Math.min(item.size, 64 - offset) : 0;
@@ -337,11 +410,30 @@ function inspectEvent(frame) {
   const extra = item ? item.size - size : 0;
   set('byteHint', item ? '偏移 +' + digits(offset, 2) + (extra ? ' · 跨界 ' + bytes(extra) : ' · 64 B 区间') : '64 B 区间');
   $('byteDiagram').title = item ? '区间起点 ' + hex(item.addr - offset) + '，每格 1 字节。高亮表示本次访问范围，不代表字节值。' : '';
-  set('pc', item ? hex(item.pc) : '—');
+  const byPC = S.filter.pc !== null;
+  set('pc', item ? hex(item.pc) : byPC ? hex(S.filter.pc) : '—');
   set('tid', item ? String(item.tid) : '—');
   const meta = S.index.meta;
   const inMain = addr => addr >= meta.base && addr < meta.end;
-  $('pc').title = item ? inMain(item.pc) ? meta.name + ' + ' + hex(item.pc - meta.base) : '位于主模块之外' : '';
+  const origin = item ? (inMain(item.pc) ? meta.name + ' + ' + hex(item.pc - meta.base) : '位于主模块之外') + ' · ' : '';
+  const action = byPC ? '取消指令筛选' : '只看这条指令发出的访问';
+  $('pcFilter').disabled = streaming() || (!item && !byPC);
+  $('pcFilter').title = origin + action;
+  $('pcFilter').setAttribute('aria-label',action);
+  $('deltaRow').hidden = !byPC;
+  if (byPC) {
+    const prior = frame.list[1];
+    let delta = prior ? '不同线程' : '—';
+    if (prior && prior.tid === item.tid) {
+      const d = item.addr - prior.addr;
+      const dist = Math.abs(d), scale = frame.view.scale;
+      delta = (d > 0 ? '+' : d < 0 ? '−' : '') + bytes(dist);
+      if (!frame.view.compact && dist && dist % scale === 0 && dist / scale <= 9999)
+        delta += ' · ' + num(dist / scale) + ' 格';
+    }
+    set('delta',delta);
+    $('deltaRow').title = '与' + (match ? '本格' : '当前筛选中') + '上一次访问的起始地址之差。同线程时显示。';
+  }
   const demo = S.source.demo && item;
   set('originLabel', demo ? '数组位置' : '访问区域');
   let description = '—';
@@ -394,7 +486,7 @@ function paintFrame() {
   const f = S.frame;
   if (!f || !S.index) return;
   const max = paint.grid(f, S.index.map, S.mode);
-  paint.overlay(f, S.index.map, S.hover);
+  drawOverlay();
   axes(f.view);
   if (S.mode === 'heat') {
     set('keyStart', '1 次');
@@ -406,8 +498,8 @@ function paintFrame() {
     set('reads', num(f.reads));
     set('writes', num(f.writes));
     set('now', num(f.pos));
-    $('home').disabled = $('previous').disabled = f.pos <= 1;
-    $('next').disabled = f.pos >= S.index.n;
+    $('home').disabled = $('previous').disabled = streaming() || f.pos <= 1;
+    $('next').disabled = streaming() || f.pos >= S.index.n;
     const fraction = f.pos > 0 && S.index.n === 1 ? 1 : (f.pos - 1) / Math.max(1, S.index.n - 1);
     $('needle').hidden = !f.pos;
     $('needle').style.left = (100 * fraction) + '%';
@@ -416,6 +508,11 @@ function paintFrame() {
   }
   inspectEvent(f);
   if (S.hoverPoint && S.hover >= 0) showCellTip(S.hoverPoint, S.hover);
+}
+function drawOverlay() {
+  if (!S.frame) return;
+  const connect = S.links && !S.playing && S.frame.pair && S.trail !== 1 && S.hover < 0;
+  paint.overlay(S.frame, S.index.map, S.hover, connect);
 }
 function drawRuler() {
   const ticks = $('ticks');
@@ -444,7 +541,8 @@ window.addEventListener('resize', () => { closeMenu(); redraw(); });
 
 function seek(pos, { keepPin = true } = {}) {
   stopPlayback();
-  if (!S.index?.n || S.busy || S.live) return;
+  if (!S.index?.n || S.busy || streaming()) return;
+  S.filterAnchor = null;
   if (!keepPin) S.pin = null;
   S.pos = clamp(Math.round(pos), 1, S.index.n);
   requestFrame();
@@ -452,6 +550,7 @@ function seek(pos, { keepPin = true } = {}) {
 function playState() {
   icon($('play').firstElementChild, S.playing ? 'pause' : 'play');
   $('play').setAttribute('aria-label', S.playing ? '暂停' : '播放');
+  drawOverlay();
 }
 function stopPlayback() {
   if (!S.playing) return;
@@ -480,7 +579,8 @@ function tick(t) {
 }
 function togglePlay() {
   if (S.playing) return stopPlayback();
-  if (!S.index?.n || S.busy || S.live) return;
+  if (!S.index?.n || S.busy || streaming()) return;
+  S.filterAnchor = null;
   if (S.pos === S.index.n) S.pos = 1;
   framePos = S.pos;
   frameStart = performance.now();

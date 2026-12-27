@@ -97,17 +97,17 @@ function clearHover() {
   S.hover = S.keyCell = -1;
   S.hoverPoint = null;
   hideTip();
-  if (S.frame) paint.overlay(S.frame, S.index.map, -1);
+  drawOverlay();
 }
 function hover(cell, point) {
   if (!S.frame || S.busy || !S.index.n) return;
   S.hover = cell;
   S.hoverPoint = point;
-  paint.overlay(S.frame, S.index.map, cell);
+  drawOverlay();
   showCellTip(point, cell);
 }
 function lock(cell) {
-  if (!S.frame || !S.index?.n || S.busy || S.live) return;
+  if (!S.frame || !S.index?.n || S.busy || streaming()) return;
   const block = describeCell(cell);
   if (!block) return;
   stopPlayback();
@@ -121,7 +121,7 @@ function unpin() {
   requestFrame();
 }
 function setView(view, { preservePin = false } = {}) {
-  if (!S.index?.n || S.busy) return;
+  if (!S.index?.n || S.busy || streaming()) return;
   if (!preservePin) S.pin = null;
   S.follow = false;
   pressed($('follow'),false);
@@ -177,7 +177,7 @@ function getCell(e) {
   return x >= 0 && x < W && y >= 0 && y < H ? y * W + x : -1;
 }
 grid.onpointerdown = e => {
-  if (e.button !== 0 || !S.frame || !S.index.n || S.busy || S.live) return;
+  if (e.button !== 0 || !S.frame || !S.index.n || S.busy || streaming()) return;
   pan = { x:e.clientX, y:e.clientY, v:{ ...S.view }, cell:getCell(e), moved:false, pointer:e.pointerId };
   grid.setPointerCapture(e.pointerId);
 };
@@ -208,12 +208,13 @@ grid.onpointerup = e => {
 };
 grid.onpointercancel = () => { pan = null; grid.classList.remove('panning'); clearHover(); };
 grid.ondblclick = e => {
+  if (!S.frame || !S.index?.n || S.busy || streaming()) return;
   const addr = addressFor(getCell(e), S.view, S.index.map);
   if (addr != null) focusAddress(addr, Math.max(1, S.view.compact ? Math.min(64,S.view.scale) : S.view.scale / 4));
 };
 let wheel = 0;
 grid.addEventListener('wheel', e => {
-  if (!S.frame || !S.index.n || S.live || !e.deltaY) return;
+  if (!S.frame || !S.index.n || streaming() || !e.deltaY) return;
   e.preventDefault();
   const dy = e.deltaY * (e.deltaMode ? 30 : 1);
   if (dy * wheel < 0) wheel = 0;
@@ -223,7 +224,7 @@ grid.addEventListener('wheel', e => {
   wheel = 0;
 }, { passive:false });
 $('plot').onkeydown = e => {
-  if (!S.frame || !S.index?.n || S.live) return;
+  if (!S.frame || !S.index?.n || streaming()) return;
   const offsets = { ArrowUp:-W, ArrowDown:W, ArrowLeft:-1, ArrowRight:1 };
   if (e.key === 'Enter' && S.keyCell >= 0) { lock(S.keyCell); return; }
   if (!(e.key in offsets)) return;
@@ -238,8 +239,22 @@ $('plot').onblur = () => { if (S.keyCell >= 0) clearHover(); };
 $('plus').onclick = () => zoom(1);
 $('minus').onclick = () => zoom(-1);
 $('fit').onclick = fit;
+$('pair').onclick = () => {
+  S.links = !S.links;
+  pressed($('pair'), S.links);
+  if (S.links) {
+    stopPlayback();
+    if (S.pin) unpin();
+    if (S.trail === 1) { S.trail = 0; syncTools(); requestFrame(); }
+  }
+  drawOverlay();
+};
 $('follow').onclick = follow;
 $('locate').onclick = locate;
+$('pcFilter').onclick = () => {
+  if (S.filter.pc !== null) setFilter({ pc:null });
+  else if (S.frame?.selected) setFilter({ pc:S.frame.selected.pc });
+};
 $('unpin').onclick = unpin;
 $('pinPrev').onclick = () => { if (S.frame?.match?.prior) seek(S.frame.match.prior); };
 $('pinNext').onclick = () => { if (S.frame?.match?.next) seek(S.frame.match.next); };
@@ -285,7 +300,9 @@ $('filters').onclick = () => showMenu($('filters'), () => {
   const { threads, meta } = S.index;
   option('全部线程', () => setFilter({ tid:null }), { selected:S.filter.tid === null, right:num(meta.count) });
   option('隐藏栈指针相对访问', () => setFilter({ omitStack:!S.filter.omitStack }), { selected:S.filter.omitStack });
-  if (S.filter.op !== 'all' || S.filter.tid !== null || S.filter.omitStack)
+  if (S.filter.pc !== null)
+    option('取消指令筛选', () => setFilter({ pc:null }), { icon:'filter', sub:hex(S.filter.pc) });
+  if (S.filter.op !== 'all' || S.filter.tid !== null || S.filter.pc !== null || S.filter.omitStack)
     option('清除所有筛选', () => setFilter(emptyFilter()), { icon:'close' });
   menuDivider();
   menuTitle('按线程筛选 · ' + num(threads.length) + ' 个');
@@ -325,7 +342,7 @@ $('trail').onclick = () => showMenu($('trail'), () => {
     }, { selected:n === S.trail });
 }, 'right');
 function jumpForm(addr) {
-  if (!S.index?.n || S.live) return;
+  if (!S.index?.n || streaming()) return;
   stopPlayback();
   showMenu($(addr ? 'search' : 'position'), () => {
     menuTitle(addr ? '定位虚拟地址（十六进制）' : '跳到第几次访问');
@@ -380,7 +397,7 @@ $('loop').onclick = () => { S.loop = !S.loop; pressed($('loop'),S.loop); };
 
 const track = $('timeline');
 function dragTime(e) {
-  if (!S.index?.n || S.busy || S.live) return;
+  if (!S.index?.n || S.busy || streaming()) return;
   const rect = track.getBoundingClientRect();
   const f = clamp((e.clientX - rect.left) / rect.width,0,1);
   const pos = Math.round(1 + f * (S.index.n - 1));
@@ -405,6 +422,11 @@ track.onpointerup = track.onpointercancel = e => {
 };
 document.onkeydown = e => {
   if (dialog.open) return;
+  if (!$('busy').hidden) {
+    if (e.key === 'Escape' && !$('cancelLoad').hidden) $('cancelLoad').click();
+    if (!['Tab','Enter',' '].includes(e.key)) e.preventDefault();
+    return;
+  }
   if (!menu.hidden && e.key === 'Escape') { closeMenu(); return; }
   if (e.target.matches('input,select,textarea') || e.altKey || e.metaKey) return;
   if (e.ctrlKey) {
@@ -412,7 +434,7 @@ document.onkeydown = e => {
     return;
   }
   if (e.key === '?' || e.key === 'F1') { e.preventDefault(); help(); return; }
-  if (!S.index?.n || S.busy || S.live) return;
+  if (!S.index?.n || S.busy || streaming()) return;
   const key = e.key.toLowerCase();
   const handlers = {
     ' ':togglePlay, arrowleft:() => seek(S.pos - (e.shiftKey ? 100 : 1)),
@@ -432,7 +454,10 @@ $('open').onclick = () => { closeMenu(); $('file').click(); };
 $('file').onchange = e => { loadFile(e.target.files[0]); e.target.value = ''; };
 window.ondragover = e => {
   e.preventDefault();
-  if (e.dataTransfer.types.includes('Files') && !dialog.open) $('dropzone').hidden = false;
+  if (e.dataTransfer.types.includes('Files') && !dialog.open) {
+    $('dropzone').lastChild.nodeValue = host ? '拖入 EXE 配置采集，或拖入 .mtrace 回放' : '松开以打开 .mtrace 记录';
+    $('dropzone').hidden = false;
+  }
 };
 window.ondragleave = e => { if (!e.relatedTarget) $('dropzone').hidden = true; };
 window.ondrop = e => {

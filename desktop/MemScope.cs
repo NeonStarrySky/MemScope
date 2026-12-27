@@ -150,10 +150,11 @@ namespace MemScope
         {
             if (!IsDisposed && Web != null) Web.PostWebMessageAsJson(json.Serialize(payload));
         }
-        void Error(string message) { Post(new { type="error", text=message }); }
+        void Error(string message) { Post(new { type="error", text=message, running=active!=null && !active.Ended }); }
 
         void SelectTarget(string file, bool initial)
         {
+            target = targetKey = null;
             string path = Path.GetFullPath(file);
             int bits = LocalFiles.CheckTarget(path);
             target = path;
@@ -225,6 +226,13 @@ namespace MemScope
                             try { ChooseTarget(); } catch (Exception ex) { Error(ex.Message); }
                         });
                         break;
+                    case "dropTarget":
+                        if (active == null && e.AdditionalObjects != null && e.AdditionalObjects.Count == 1)
+                        {
+                            var file = e.AdditionalObjects[0] as CoreWebView2File;
+                            if (file != null) SelectTarget(file.Path,true);
+                        }
+                        break;
                     case "example":
                         if (active == null) SelectTarget(Path.Combine(LocalFiles.Root,"examples","matrix.exe"),false);
                         break;
@@ -233,15 +241,32 @@ namespace MemScope
                         if (targetKey == null || targetKey != (string)m["target"])
                             throw new InvalidOperationException("请重新选择程序。");
                         active = new Capture(target,(string)m["args"],(int)m["limit"],(int)m["skip"],
-                                             (bool)m["libraries"],(bool)m["console"],directory);
-                        Post(new { type="begin", name=active.Name });
+                                             (bool)m["libraries"],(bool)m["console"],directory,(bool)m["manual"]);
+                        Post(new { type="begin", name=active.Name, waiting=active.Waiting });
                         timer.Start();
+                        break;
+                    case "beginRecording":
+                        if (active != null) {
+                            active.BeginRecording();
+                            Post(new { type="recording", name=active.Name });
+                        }
                         break;
                     case "stop":
                         if (active != null) active.Stop();
                         break;
                     case "read":
                         ShareNext((string)m["key"]);
+                        break;
+                    case "cancelRead":
+                        if (source != null && recordKey == (string)m["key"])
+                        {
+                            source.Dispose();
+                            source = null;
+                        }
+                        break;
+                    case "reopen":
+                        if (active == null && recordKey != null && recordKey == (string)m["key"])
+                            ShowRecord(record, null);
                         break;
                     case "save":
                         if (recordKey != null && recordKey == (string)m["key"])
@@ -277,7 +302,7 @@ namespace MemScope
             catch (Exception ex)
             {
                 completed = true;
-                Error(ex.Message);
+                Post(new { type="error", text=ex.Message, running=false });
             }
             finally
             {
