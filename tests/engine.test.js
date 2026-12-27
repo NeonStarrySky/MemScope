@@ -7,8 +7,6 @@ require('../ui/samples.js');
 
 const A = 0x1002ffe0000;
 const B = 0x7ff801020000;
-const pageSize = 4096;
-const u64 = (d, i) => d[i] + d[i + 1] * 2**32;
 
 function data(n, generate) {
   const buf = new ArrayBuffer(HEADER + STRIDE*n);
@@ -58,7 +56,7 @@ test('header and record limits reject malformed input without silent rounding',(
   assert.throws(()=>inspect(new ArrayBuffer(0)),/128/);
   assert.throws(()=>inspect(b.slice(0,-1)),/尾部/);
   assert.throws(()=>inspect(b.slice(0,128)),/没有/);
-  for (const [off,v] of [[0,1],[16,48],[12,16],[20,5],[28,22],[48,0],[144,0],[144,65537],[144,0x12000001],[132,0x00200000]]) {
+  for (const [off,v] of [[0,1],[16,48],[16,32],[12,16],[20,5],[28,22],[48,0],[52,1000000001],[60,2],[144,0],[144,65537],[144,0x12000001],[132,0x00200000]]) {
     const raw = b.slice(0);
     new DataView(raw).setUint32(off,v,true);
     assert.throws(()=>new Trace(raw));
@@ -99,6 +97,26 @@ test('thread, operation and SP filters preserve original order and reset caches'
   const all=t.filter();
   assert.equal(all.n,100100);
   for (const n of [1,1023,1024,1025,99000,all.n]) assert.equal(t.readCount(n),n-Math.ceil(n/4));
+});
+test('filtering stays at or immediately before the raw cursor even on bursty traces',()=>{
+  const t = new Trace(data(100,k=>[A+k, k>=10 && k<98, 1,k%3]));
+  assert.equal(t.filter({op:'read',anchor:75}).position,10);
+  assert.equal(t.event(10).original,10);
+  assert.equal(t.filter({op:'write',anchor:75}).position,65);
+  assert.equal(t.event(65).original,75);
+  assert.equal(t.filter({op:'write',anchor:3}).position,1);
+  assert.equal(t.filter({tid:500,anchor:75}).position,0);
+  assert.equal(t.filter({anchor:75}).position,75);
+});
+test('instructions with matching low words are separated, filters can be combined',()=>{
+  const buf=fixture(12);
+  const d=new DataView(buf);
+  d.setBigUint64(HEADER+8,BigInt(B+32-2**32),true);
+  const t=new Trace(buf);
+  assert.equal(t.filter({pc:B+32}).n,11);
+  assert.equal(t.filter({pc:B+32,op:'write'}).n,2);
+  assert.equal(t.event(1).original,5);
+  assert.equal(t.filter({pc:B+32-2**32,tid:8000,omitStack:true}).n,0);
 });
 test('cached, sparse, fine, cumulative, filtered and recent grids match a direct scan',()=>{
   const t = new Trace(fixture(222501));

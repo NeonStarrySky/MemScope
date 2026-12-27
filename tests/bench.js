@@ -32,10 +32,11 @@ const seeks = trial(160,k => ({ ...request, pos:1+((k * 791923) % index.n) }));
 const trail = trial(160,k => ({ ...request, trail:16384, pos:1+((k * 791923) % index.n) }));
 const addr = index.map.regions[0].base;
 const pan = trial(12,k => ({ ...request, view:{ base:addr + k * 4096, scale:64, compact:false } }));
+const middle = trial(20,k => ({ ...request, pos:Math.floor(index.n*.61), view:{ base:addr + k*4096, scale:64, compact:false } }));
 const select = trial(12,k => ({ ...request, view:{ base:addr + 11*4096, scale:64, compact:false },
   pin:{ lo:addr + k*64, hi:addr + (k+1)*64 } }));
 console.log(JSON.stringify({
   n:index.n, size:buffer.byteLength, reads:index.reads, writes:index.writes,
   index_ms:+(indexed-at).toFixed(2), first_overview_ms:+(displayed-indexed).toFixed(2),
-  seek_ms:seeks, trail_ms:trail, pan_ms:pan, pick_ms:select, rss_mb:Math.round(process.memoryUsage().rss/1048576)
+  seek_ms:seeks, trail_ms:trail, pan_ms:pan, pan_mid_ms:middle, pick_ms:select, rss_mb:Math.round(process.memoryUsage().rss/1048576)
 }));
