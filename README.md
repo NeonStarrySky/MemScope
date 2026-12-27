@@ -4,11 +4,21 @@ MemScope 在本机启动已有的 Windows 原生 EXE，展示指令尝试读写�
 
 ![矩阵转置示例，青色连续读取、橙色跨行写入](docs/preview.png)
 
+## 从源码开始
+
+下载源码后，在 Edge 或 Chrome 中打开本地的 `ui/index.html` 即可体验回放。要监视自己的 EXE，请在 Windows x64 上准备好 [构建环境](docs/performance.md#从源码构建)，在仓库根目录运行以下命令。
+
+```powershell
+pwsh -NoProfile -File .\tools\build.ps1 -Package
+```
+
+构建后双击 `dist\MemScope\MemScope.exe`。继续开发请读 [开发交接文档](https://github.com/NeonStarrySky/MemScope/blob/main/docs/HANDOFF.md)，其中有验收步骤、热图选区原理、常见故障和对象归属分析的下一步。
+
 ## 第一次打开
 
-把 `MemScope-Windows-x64.zip` 解压到本地，保留整个 `MemScope` 文件夹，双击 `MemScope.exe`。在源码目录构建后，入口是 `dist\MemScope\MemScope.exe`。桌面版面向 64 位 Windows，使用 .NET Framework 4.8 和 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。本机测试环境为 Windows 11。
+如果拿到的是 `MemScope-Windows-x64.zip`，解压到本地，保留整个 `MemScope` 文件夹，双击 `MemScope.exe`。桌面版面向 64 位 Windows，使用 .NET Framework 4.8 和 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。本机测试环境为 Windows 11。
 
-只想先看图，也可以用新版 Edge 或 Chrome 打开 `ui/index.html`，或单独分发的 `MemScope-Viewer.html`。离线页面支持示例、导入、导出和回放。需要启动目标程序时，请用桌面版。两种方式都无需配置服务器。
+单独分发的 `MemScope-Viewer.html` 也可以用新版 Edge 或 Chrome 打开。离线页面支持示例、导入、导出和回放。需要启动目标程序时，请用桌面版。两种方式都无需配置服务器。
 
 ### 一分钟看懂矩阵转置
 
