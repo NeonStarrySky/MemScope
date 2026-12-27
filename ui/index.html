@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="dark">
+  <title>MemScope · 内存访问可视化</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand"><img src="mark.svg" alt="" width="33" height="33">MemScope</div>
+      <div class="divider"></div>
+      <button class="source quiet" id="source" aria-haspopup="true" aria-expanded="false">
+        <i data-icon="terminal"></i><span id="sourceName">矩阵转置</span><span id="sourceTag" class="tag">实测示例</span><i data-icon="down"></i>
+      </button>
+      <div class="stretch"></div>
+      <button class="quiet" id="help"><i data-icon="help"></i><span>使用指南</span></button>
+      <button class="outlined" id="open"><i data-icon="folder"></i><span>打开记录</span></button>
+      <button class="primary" id="capture"><i data-icon="record"></i><span>采集程序</span></button>
+      <input type="file" id="file" accept=".mtrace" hidden>
+    </header>
+    <div id="notice" class="notice" hidden><i data-icon="info"></i><span></span><button class="quiet icon" aria-label="关闭提示"><i data-icon="close"></i></button></div>
+    <div id="live" hidden>
+      <span class="live-dot"></span><strong id="liveTitle"></strong><span id="liveCount"></span>
+      <div class="progress"><div></div></div><span id="liveTime"></span>
+      <button id="stop" class="outlined small"><i data-icon="stop"></i>结束采集</button>
+    </div>
+    <main>
+      <section class="panel map" aria-label="内存地图">
+        <div class="map-title">
+          <h1>内存地图</h1>
+          <div class="stats" id="ops">
+            <button data-op="read" title="只显示读取，再点一次恢复全部" aria-pressed="false"><b class="swatch read"></b>读取 <strong id="reads">—</strong></button>
+            <button data-op="write" title="只显示写入，再点一次恢复全部" aria-pressed="false"><b class="swatch write"></b>写入 <strong id="writes">—</strong></button>
+            <span class="mix" title="同一格内发生过读取和写入"><b class="swatch both"></b>读写</span>
+          </div>
+          <div class="stretch"></div>
+          <button id="filters" class="quiet small" aria-haspopup="true"><i data-icon="filter"></i><span>全部线程</span><i data-icon="down"></i></button>
+          <div class="segmented" id="styles">
+            <button data-style="trail" class="active" aria-pressed="true">轨迹</button>
+            <button data-style="heat" aria-pressed="false">热度</button>
+          </div>
+        </div>
+        <div class="tools">
+          <button class="quiet small" id="region" aria-haspopup="true"><i data-icon="layers"></i><span id="regionTitle">连续地址</span><i data-icon="down"></i></button>
+          <div class="divider"></div>
+          <button id="search" class="quiet small" title="定位虚拟地址 (G)"><i data-icon="search"></i><span class="mono" id="addressRange">—</span></button>
+          <div class="stretch"></div>
+          <button id="follow" class="quiet icon small" aria-pressed="false" title="自动跟随当前访问 (F)" aria-label="自动跟随当前访问"><i data-icon="focus"></i></button>
+          <div class="divider"></div>
+          <div class="zoom">
+            <button id="minus" class="icon quiet small" title="缩小，查看更多地址 (-)" aria-label="缩小"><i data-icon="minus"></i></button>
+            <button id="scale" class="quiet small" aria-haspopup="true">64 B / 格</button>
+            <button id="plus" class="icon quiet small" title="放大，查看更小的地址块 (+)" aria-label="放大"><i data-icon="plus"></i></button>
+          </div>
+          <button id="fit" class="quiet small icon" title="恢复初始视图 (0)" aria-label="恢复初始视图"><i data-icon="fit"></i></button>
+        </div>
+        <div id="plot" tabindex="0" role="application" aria-label="内存读写方格，方向键移动焦点，回车锁定">
+          <div id="axisY" class="axis mono"></div><div id="axisX" class="axis mono"></div>
+          <div id="grid">
+            <canvas id="matrix"></canvas>
+            <canvas id="marks"></canvas>
+            <div id="empty" hidden><i data-icon="filter"></i><strong>当前筛选没有访问记录</strong><button class="outlined small" id="clearFilter">清除筛选</button></div>
+          </div>
+        </div>
+        <div class="map-bottom">
+          <div class="scale-key"><span id="keyStart">较早</span><span class="ramp"></span><span id="keyEnd">最近</span></div>
+          <div class="stretch"></div>
+          <button class="quiet mini" id="trail" aria-haspopup="true"><i data-icon="history"></i><span>全部轨迹</span><i data-icon="down"></i></button>
+          <div class="divider"></div>
+          <span class="hint"><i data-icon="mouse"></i>单击锁定<span> · 拖动平移</span> · 滚轮缩放</span>
+        </div>
+      </section>
+      <aside class="panel inspect" aria-label="访问详情">
+        <div class="inspect-title">
+          <h2 id="inspectorTitle">访问详情</h2>
+          <div class="stretch"></div>
+          <button class="quiet small" id="unpin" hidden><i data-icon="pinOff"></i>取消锁定</button>
+          <button class="quiet small" id="locate" title="在地图中定位这次访问 (L)"><i data-icon="focus"></i>定位</button>
+        </div>
+        <div class="detail">
+          <div class="event-head"><span id="typeBadge" class="badge">—</span><strong class="mono" id="width">—</strong><span class="stretch"></span><span class="mono muted" id="eventNo">—</span></div>
+          <div class="addr-row"><strong class="mono" id="eventAddress">—</strong><button class="quiet icon small" id="copy" aria-label="复制地址" title="复制地址"><i data-icon="copy"></i></button></div>
+          <div id="byteDiagram" aria-label="当前访问在对齐的 64 字节区间内覆盖的字节"></div>
+          <div class="byte-label"><span class="mono">+00</span><span id="byteHint">64 字节</span><span class="mono">+3F</span></div>
+          <dl>
+            <div><dt>指令地址</dt><dd id="pc" class="mono">—</dd></div>
+            <div><dt>线程 ID</dt><dd id="tid" class="mono">—</dd></div>
+            <div><dt id="originLabel">访问区域</dt><dd id="origin">—</dd></div>
+          </dl>
+          <div class="pin-controls" id="pinControls" hidden>
+            <button class="quiet icon small" id="pinPrev" title="本格上一次访问" aria-label="本格上一次访问"><i data-icon="left"></i></button>
+            <span></span>
+            <button class="quiet icon small" id="pinNext" title="本格下一次访问" aria-label="本格下一次访问"><i data-icon="right"></i></button>
+          </div>
+        </div>
+        <div class="log-head"><h3 id="logTitle">最近访问</h3><span class="stretch"></span><span>地址</span><span>长度</span></div>
+        <div id="events"></div>
+      </aside>
+      <section class="panel player" aria-label="访问回放">
+        <div class="transport">
+          <div class="play-buttons">
+            <button class="quiet icon" id="home" title="回到开头 (Home)" aria-label="回到开头"><i data-icon="home"></i></button>
+            <button class="quiet icon" id="previous" title="上一步 (←)" aria-label="上一步"><i data-icon="prev"></i></button>
+            <button class="primary icon" id="play" title="播放或暂停 (空格)" aria-label="播放"><i data-icon="play"></i></button>
+            <button class="quiet icon" id="next" title="下一步 (→)" aria-label="下一步"><i data-icon="next"></i></button>
+            <button class="quiet icon" id="loop" aria-pressed="false" title="循环播放" aria-label="循环播放"><i data-icon="loop"></i></button>
+          </div>
+          <button id="rate" class="quiet small" aria-haspopup="true"><span>2,000 次/秒</span><i data-icon="down"></i></button>
+          <div class="divider"></div>
+          <button id="position" class="quiet" title="按序号跳转 (J)"><span>访问</span> <strong class="mono" id="now">—</strong><span class="mono" id="total">/ —</span></button>
+          <div class="stretch"></div>
+          <button class="teaching quiet" id="explain"><i data-icon="bulb"></i><span id="lesson"></span><i data-icon="right"></i></button>
+          <button class="quiet icon" id="sessionInfo" title="记录信息与导出" aria-label="记录信息与导出"><i data-icon="info"></i></button>
+        </div>
+        <div id="timeline" tabindex="0" role="slider" aria-label="按访问序号跳转" aria-valuemin="1" aria-valuemax="1" aria-valuenow="1">
+          <canvas id="density"></canvas><div id="future"></div><div id="needle"></div><div id="ghost" hidden></div>
+        </div>
+        <div class="ruler mono" id="ticks"></div>
+      </section>
+    </main>
+  </div>
+  <div id="menu" class="popup" hidden></div>
+  <div id="tooltip" hidden></div>
+  <div id="toast" role="status" hidden></div>
+  <div id="dropzone" hidden><i data-icon="folder"></i>松开以打开 .mtrace 记录</div>
+  <div id="busy" class="cover" hidden><div><span class="spinner"></span><span id="busyText">正在建立索引…</span></div></div>
+  <dialog id="modal">
+    <div class="dialog-title"><h2></h2><button id="closeDialog" class="icon quiet" aria-label="关闭"><i data-icon="close"></i></button></div>
+    <div id="content"></div>
+  </dialog>
+  <script src="samples.js"></script>
+  <script src="engine.js"></script>
+  <script src="render.js"></script>
+  <script src="icons.js"></script>
+  <script src="app.js"></script>
+  <script src="controls.js"></script>
+  <script src="desktop.js"></script>
+</body>
+</html>

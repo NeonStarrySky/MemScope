@@ -22,7 +22,7 @@ def command(bits, trace, app, *args, limit=500000, skip=0, libraries=False, debu
     run = [sdk / f'bin{bits}' / 'drrun.exe']
     if debug:
         run += ['-debug']
-    return [*run, '-no_follow_children', '-msgbox_mask', '0', '-stderr_mask', '63',
+    return [*run, '-quiet', '-no_follow_children', '-msgbox_mask', '0', '-stderr_mask', '63',
             '-c', client / 'mscope.dll', trace, str(limit), str(int(libraries)), str(skip),
             '--', app, *args]
 
@@ -31,7 +31,7 @@ def invoke(*args, **options):
     with LOG.open('ab') as log:
         p = subprocess.run(command(*args, **options), stderr=log, stdout=subprocess.PIPE,
                            timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
-    assert p.returncode == 0, (p.returncode, LOG.read_text(errors='replace')[-1800:])
+    assert p.returncode == 0, (p.returncode, LOG.read_text(encoding='utf-8',errors='replace')[-1800:])
     return p.stdout.decode(errors='replace')
 
 
