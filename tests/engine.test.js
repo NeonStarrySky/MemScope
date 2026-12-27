@@ -117,6 +117,12 @@ test('instructions with matching low words are separated, filters can be combine
   assert.equal(t.filter({pc:B+32,op:'write'}).n,2);
   assert.equal(t.event(1).original,5);
   assert.equal(t.filter({pc:B+32-2**32,tid:8000,omitStack:true}).n,0);
+  const sites=[B+32-2**32];
+  assert.equal(t.filter({sites}).n,1);
+  assert.equal(t.filter({sites,pc:B+32}).n,0);
+  assert.equal(t.filter({sites:[...sites,B+32],op:'write'}).n,3);
+  assert.equal(t.filter({sites:[]}).n,0);
+  assert.equal(t.filter({sites:null}).n,12);
 });
 test('cached, sparse, fine, cumulative, filtered and recent grids match a direct scan',()=>{
   const t = new Trace(fixture(222501));

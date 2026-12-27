@@ -289,6 +289,10 @@ $('styles').onclick = e => {
   syncTools(); paintFrame();
 };
 $('source').onclick = () => showMenu($('source'), () => {
+  if (embeddedReport) {
+    option(embeddedReport.title,loadReport,{ icon:'terminal', sub:'内置实测记录 · 含函数标记', selected:!!S.source?.report });
+    menuDivider();
+  }
   menuTitle('切换实测示例');
   Object.entries(demos).forEach(([key,d]) => option(d.name, () => loadDemo(key),
     { icon:d.icon, sub:d.sub, selected:S.source?.demo === key }));
@@ -302,7 +306,7 @@ $('filters').onclick = () => showMenu($('filters'), () => {
   option('隐藏栈指针相对访问', () => setFilter({ omitStack:!S.filter.omitStack }), { selected:S.filter.omitStack });
   if (S.filter.pc !== null)
     option('取消指令筛选', () => setFilter({ pc:null }), { icon:'filter', sub:hex(S.filter.pc) });
-  if (S.filter.op !== 'all' || S.filter.tid !== null || S.filter.pc !== null || S.filter.omitStack)
+  if (S.filter.sites || S.filter.op !== 'all' || S.filter.tid !== null || S.filter.pc !== null || S.filter.omitStack)
     option('清除所有筛选', () => setFilter(emptyFilter()), { icon:'close' });
   menuDivider();
   menuTitle('按线程筛选 · ' + num(threads.length) + ' 个');

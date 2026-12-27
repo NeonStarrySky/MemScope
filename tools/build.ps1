@@ -48,7 +48,7 @@ try {
     $wv = "$root\.deps\webview2\lib\net462\Microsoft.Web.WebView2"
     Copy-Item -LiteralPath "$wv.Core.dll","$wv.WinForms.dll" -Destination $outDir -Force
     foreach ($item in 'index.html','app.js','controls.js','desktop.js','engine.js',
-                       'icons.js','render.js','samples.js','style.css','mark.svg') {
+                       'icons.js','render.js','report.js','samples.js','style.css','mark.svg') {
         Copy-Item -LiteralPath "ui/$item" -Destination "$outDir\ui" -Force
         $files += "ui/$item"
     }

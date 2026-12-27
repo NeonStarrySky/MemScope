@@ -16,7 +16,7 @@ const bytes = n => {
   while (n >= 1024 && i < 4) { n /= 1024; ++i; }
   return Number(n.toFixed(2)) + ' ' + ['B','KiB','MiB','GiB','TiB'][i];
 };
-const emptyFilter = () => ({ op:'all', tid:null, pc:null, omitStack:false });
+const emptyFilter = () => ({ op:'all', tid:null, pc:null, sites:null, omitStack:false });
 const S = {
   index:null, frame:null, source:null, worker:null, view:null, pos:1,
   pin:null, hover:-1, keyCell:-1, follow:false, mode:'trail', trail:0,
@@ -134,10 +134,11 @@ function resetUI() {
 
 function showIndex(result, source, keep = false) {
   const v = S.view;
-  const keepView = keep && result.n && v && !v.compact &&
+  const keepView = keep && result.n && v && !v.compact && S.source?.sites === S.filter.sites &&
     result.map.regions.some(r => r.lo < v.base + N * v.scale && r.hi > v.base);
   S.index = result;
   S.source = source;
+  source.sites = S.filter.sites;
   S.view = keepView ? v : initialView();
   S.pos = result.n ? keep ? result.position
     : source.demo ? 20958 : result.n : 0;
@@ -155,7 +156,7 @@ function showIndex(result, source, keep = false) {
     '预览 #' + num(source.offset + 1) + ' – #' + num(source.offset + meta.count) : '如何读懂这张内存地图？');
   $('source').title = source.demo ? '切换示例或打开记录' : meta.name;
   let message = '';
-  if (!source.demo && !source.live) {
+  if (!source.demo && !source.live && !source.report) {
     if (meta.status === 0) message = '这份记录没有结束标记，当前显示可读取的完整事件。';
     if (meta.status === 2) message = '已记录 ' + num(meta.count) + ' 次访问，达到设定上限。目标程序可以继续运行。';
     if (meta.status === 3) message = '已停止采集，保留了 ' + num(meta.count) + ' 次已写入的访问。';
@@ -164,6 +165,7 @@ function showIndex(result, source, keep = false) {
     if (source.warning) message += ' ' + source.warning;
   }
   notice(message);
+  showFunctions(source.report);
   resetUI();
 }
 
@@ -412,6 +414,7 @@ function inspectEvent(frame) {
   $('byteDiagram').title = item ? '区间起点 ' + hex(item.addr - offset) + '，每格 1 字节。高亮表示本次访问范围，不代表字节值。' : '';
   const byPC = S.filter.pc !== null;
   set('pc', item ? hex(item.pc) : byPC ? hex(S.filter.pc) : '—');
+  if (S.source.report) showSymbol(item?.pc);
   set('tid', item ? String(item.tid) : '—');
   const meta = S.index.meta;
   const inMain = addr => addr >= meta.base && addr < meta.end;

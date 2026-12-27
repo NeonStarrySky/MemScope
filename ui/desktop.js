@@ -2,6 +2,7 @@
 const host = window.chrome?.webview;
 function send(message) { host?.postMessage(message); }
 function start() {
+  if (embeddedReport) return loadReport();
   loadDemo('transpose').then(() => { if (host) send({ action:'ready' }); });
 }
 function help() {
@@ -22,6 +23,7 @@ function help() {
   ].join(''));
 }
 function explain() {
+  if (S.source?.report) return explainReport();
   const id = S.source?.demo;
   if (!id) return help();
   const next = id === 'transpose' ? 'tiled' : 'transpose';

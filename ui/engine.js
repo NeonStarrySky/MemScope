@@ -281,9 +281,10 @@ function createTraceCore() {
       this.threads.set(previous, (this.threads.get(previous) || 0) + run);
       if (this.threads.size > 65536) throw Error('记录中的线程数过多。');
     }
-    filter({ op = 'all', tid = null, pc = null, omitStack = false, anchor = 1 } = {}) {
+    filter({ op = 'all', tid = null, pc = null, sites = null, omitStack = false, anchor = 1 } = {}) {
       const d = this.data;
-      const filtered = op !== 'all' || tid !== null || pc !== null || omitStack;
+      const pcs = sites === null ? null : new Set(sites);
+      const filtered = op !== 'all' || tid !== null || pc !== null || pcs || omitStack;
       const order = filtered ? new Uint32Array(this.meta.count) : null;
       this.order = order;
       this.pageIndex = new PageIndex();
@@ -296,7 +297,7 @@ function createTraceCore() {
         const flags = d[i + 4], write = flags >>> 31;
         if ((op === 'read' && write) || (op === 'write' && !write) ||
             (omitStack && (flags & 0x40000000)) || (tid !== null && tid !== d[i + 5]) ||
-            (pc !== null && pc !== u64(d,i+2))) continue;
+            (pc !== null && pc !== u64(d,i+2)) || (pcs && !pcs.has(u64(d,i+2)))) continue;
         if (order) order[n] = i;
         const size = flags & 0xffffff;
         maxWidth = Math.max(size, maxWidth);

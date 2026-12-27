@@ -23,6 +23,7 @@
       <button class="primary" id="capture"><i data-icon="record"></i><span>采集程序</span></button>
       <input type="file" id="file" accept=".mtrace" hidden>
     </header>
+    <nav id="functions" aria-label="按访存指令所属函数筛选" hidden></nav>
     <div id="notice" class="notice" hidden><i data-icon="info"></i><span></span><button class="outlined small" id="reopen" hidden>打开完整记录</button><button class="quiet icon" aria-label="关闭提示"><i data-icon="close"></i></button></div>
     <div id="live" hidden>
       <span class="live-dot"></span><strong id="liveTitle"></strong><span id="liveCount"></span>
@@ -73,6 +74,7 @@
         <div class="map-bottom">
           <div class="scale-key"><span id="keyStart">较早</span><span class="ramp"></span><span id="keyEnd">最近</span></div>
           <div class="stretch"></div>
+          <button class="quiet mini" id="reportSpot" aria-pressed="false" hidden><i data-icon="focus"></i><span></span></button>
           <button class="quiet mini" id="pair" title="暂停时连接示例中的一次读取和对应的写入" aria-pressed="true" hidden><i data-icon="link"></i>读写连线</button>
           <button class="quiet mini" id="trail" aria-haspopup="true"><i data-icon="history"></i><span>全部轨迹</span><i data-icon="down"></i></button>
           <div class="divider"></div>
@@ -93,6 +95,8 @@
           <div class="byte-label"><span class="mono">+00</span><span id="byteHint">64 字节</span><span class="mono">+3F</span></div>
           <dl>
             <div><dt>指令地址</dt><dd><button id="pcFilter" class="quiet mini mono" aria-label="筛选当前指令" aria-pressed="false"><span id="pc">—</span><i data-icon="filter"></i></button></dd></div>
+            <div id="functionRow" hidden><dt>所属函数</dt><dd><button id="currentFunction" class="quiet mini mono">—</button></dd></div>
+            <div id="lineRow" hidden><dt>源码位置</dt><dd id="currentLine" class="mono">—</dd></div>
             <div id="deltaRow" hidden><dt>与上次相差</dt><dd id="delta" class="mono">—</dd></div>
             <div><dt>线程 ID</dt><dd id="tid" class="mono">—</dd></div>
             <div><dt id="originLabel">访问区域</dt><dd id="origin">—</dd></div>
@@ -144,6 +148,7 @@
   <script src="icons.js"></script>
   <script src="app.js"></script>
   <script src="controls.js"></script>
+  <script src="report.js"></script>
   <script src="desktop.js"></script>
 </body>
 </html>

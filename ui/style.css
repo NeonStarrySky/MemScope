@@ -61,6 +61,37 @@ h3 {font-size:14px;font-weight:600}
 .live-dot {background:var(--read);border-radius:50%;width:9px;height:9px;box-shadow:0 0 0 4px #46dfcb20;margin:0 6px}
 .progress {background:#31464b;height:4px;border-radius:5px;flex:1;overflow:hidden}
 .progress div {background:var(--read);height:100%;transition:width .2s}
+#functions {display:flex;gap:7px;flex:none;margin:var(--gap) var(--pad) 0;align-items:stretch}
+#functions button {height:52px;border-radius:8px;background:var(--surface);border:1px solid var(--line);padding:0 15px;color:var(--sub)}
+#functions button:hover {background:var(--raised);color:var(--text)}
+#functions button[aria-pressed=true] {color:var(--read);background:#132e30;border-color:#397774}
+#functions .function-all {font-size:13px}
+#functions .function-choice {flex:1;display:grid;grid-template-columns:1fr auto;grid-template-rows:auto 3px;align-content:center;gap:7px 10px;min-width:0;text-align:left;font-size:13px}
+.function-choice strong {font-weight:550;text-overflow:ellipsis;overflow:hidden;color:var(--text)}
+.function-choice[aria-pressed=true] strong {color:var(--read)}
+.function-ratio {grid-column:1/-1;height:3px;border-radius:3px;background:linear-gradient(to right,var(--read) var(--ratio),var(--write) var(--ratio));opacity:.83}
+.function-more {font-size:13px}
+#currentFunction {min-height:20px;vertical-align:middle;padding:0 3px;max-width:180px;display:block;overflow:hidden;text-overflow:ellipsis;color:var(--read);font-size:inherit}
+#currentLine {color:var(--sub)}
+#reportSpot {color:var(--read);background:#44dfca0b}
+#content .spot-note {padding:10px 13px;color:#9ee7da;border-left:2px solid var(--read);background:#44dfca0b;margin:12px 0}
+#content .report-tips {margin:14px 0}
+#content .report-tips strong {max-width:142px;overflow-wrap:anywhere}
+.popup .option {min-width:0}
+@media(max-height:800px),(max-width:1150px) {
+  #functions button {height:44px;padding:0 10px;gap:5px}
+  #functions .function-choice {gap:5px;font-size:12px}
+  #functions .function-all strong {display:none}
+  #app:has(#functions:not([hidden])) .detail dl {gap:5px;margin-top:10px}
+  #app:has(#functions:not([hidden])) #events button {font-size:11px;gap:4px;padding:0 6px}
+  #app:has(#functions:not([hidden])) #events .item-size {width:34px}
+  #app:has(#functions:not([hidden])) #events .item-addr {width:45%}
+}
+@media(max-width:900px) {
+  #functions {overflow-x:auto;scrollbar-width:thin}
+  #functions .function-choice {min-width:132px}
+  #functions .function-more {position:sticky;right:0}
+}
 main {flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) var(--side);grid-template-rows:minmax(0,1fr) var(--player);gap:var(--gap);padding:var(--gap) var(--pad) var(--gap)}
 .panel {background:var(--surface);border:1px solid var(--line);border-radius:13px;box-shadow:0 3px 8px #0000000b;min-width:0;min-height:0}
 .map,.inspect,.player {display:flex;flex-direction:column}
@@ -337,12 +368,22 @@ input[type=checkbox] {accent-color:var(--primary);width:16px;height:16px;margin:
   .map {padding:0 12px}
   .inspect-title {padding:0 14px}
 }
+@media (min-width:891px) and (max-height:810px) {
+  #app:has(#functions:not([hidden])) .inspect {overflow-y:auto;scrollbar-width:thin}
+  #app:has(#functions:not([hidden])) #events {flex:1 0 68px}
+  #app:has(#functions:not([hidden])) .inspect-title {min-height:39px}
+  #app:has(#functions:not([hidden])) .detail {padding:7px 14px}
+  #app:has(#functions:not([hidden])) .log-head {min-height:30px}
+  #app:has(#functions:not([hidden])) .detail dl {gap:3px;line-height:1.26}
+}
 @media (max-width:890px) {
   #app {height:auto;min-height:100dvh}
   main {grid-template-columns:1fr;grid-template-rows:max(430px,57vh) 132px auto}
   .inspect {grid-row:3;display:grid;grid-template-columns:47% 53%;grid-template-rows:48px 272px}
   .log-head {grid-area:1/2;border-top:0;border-bottom:1px solid var(--line)}
   #events {grid-area:2/2;padding-top:8px}
+  #app:has(#functions:not([hidden])) .inspect {grid-template-rows:48px auto}
+  #app:has(#functions:not([hidden])) #events {min-height:162px}
   .detail {border-right:1px solid var(--line)}
   .player {grid-row:2}
   .teaching span,.teaching i:last-child {display:none}
@@ -369,6 +410,14 @@ input[type=checkbox] {accent-color:var(--primary);width:16px;height:16px;margin:
   #position strong,#position #total {font-size:12px}
   .map {padding:0 9px}
   .map-bottom .hint,.map-bottom .divider {display:none}
+  #functions {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;overflow:visible}
+  #functions .function-choice,#functions button {min-width:0;height:39px;padding:0 6px;gap:4px;font-size:11px}
+  #functions .function-more {position:static}
+  #app:has(#functions:not([hidden])) .map-bottom {gap:2px}
+  #app:has(#functions:not([hidden])) .scale-key {gap:3px;font-size:11px}
+  #app:has(#functions:not([hidden])) .ramp {width:37px}
+  #reportSpot i {display:none}
+  #reportSpot {font-size:11px;padding:0 3px}
   .tools #search span {max-width:10ch}
   .tools #region {gap:1px;padding:0 3px}
   .tools #search {padding:0 2px}
